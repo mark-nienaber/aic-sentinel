@@ -11,7 +11,9 @@
  * they are not verdicts.
  */
 const shippedCatalog = require('../data/agents.json');
+const authentication = require('../data/authentication.json');
 const { principalOf } = require('./logEntries');
+const { findSecrets } = require('../../public/js/utils/secrets');
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 };
 const MAX_TRACKED_KEYS = 5000;
@@ -34,6 +36,11 @@ const ENVIRONMENT_EVENTS = {
   'ENVIRONMENT-ACCESS-OUTCOME': 'Environment setting changed'
 };
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+const verifyingNode = new RegExp(authentication.verifyingNodePattern, 'i');
+const failedOutcome = new RegExp(authentication.failedOutcomePattern, 'i');
+const registrationNode = new RegExp(authentication.registrationNodePattern, 'i');
+const waitingNode = new RegExp(authentication.waitingNodePattern, 'i');
 
 /** Sort comparator: most severe risk first. */
 function bySeverity(a, b) {
@@ -108,6 +115,7 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   const failedUsersByAddress = slidingWindow(limits.failedLoginWindowMs);
   const failedByAddress = slidingWindow(limits.failedLoginWindowMs);
   const addressPatterns = boundedMap();
+  const journeys = boundedMap();
   let eventCounter = 0;
   const deniedByAddress = slidingWindow(limits.deniedRequestWindowMs);
   let lastTime = 0;
@@ -205,6 +213,28 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     return ongoing ? 'low' : 'high';
   }
 
+  // What a journey has done so far, whichever of its requests it is on.
+  function journeyOf(row) {
+    const keys = [...(row.trackingIds || []), row.traceId].filter(Boolean);
+    const journey = keys.map((key) => journeys.get(key)).find(Boolean) ||
+      { nodes: 0, firstRequest: Infinity, verified: false, registered: false, waited: false };
+    for (const key of keys) journeys.set(key, journey);
+    return journey;
+  }
+
+  function noteJourneyNode(row, payload) {
+    if (payload.eventName !== 'AM-NODE-LOGIN-COMPLETED') return;
+    const info = payload.entries?.[0]?.info || {};
+    const type = String(info.nodeType || '');
+    const journey = journeyOf(row);
+    journey.nodes++;
+    const request = /-request-(\d+)$/.exec(row.traceId || '');
+    journey.firstRequest = Math.min(journey.firstRequest, request ? Number(request[1]) : 1);
+    if (verifyingNode.test(type) && !failedOutcome.test(String(info.nodeOutcome ?? ''))) journey.verified = true;
+    if (registrationNode.test(type)) journey.registered = true;
+    if (waitingNode.test(type)) journey.waited = true;
+  }
+
   function risksFor(row, payload, time, actor) {
     const risks = [];
     // `subject` is who or what the risk is about; rows that share a risk and
@@ -248,7 +278,16 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
         flag('login-after-failures', 'high', `Successful login for ${who} after ${earlierFailures} failed attempts`, who);
         failedLogins.clear(`${realm}|${who}`); // one flag per run of failures
       }
-      if (realm === '/' && !isClientLogin(payload) && !isPlatformService(who)) {
+      // Only when the journey was seen from its first request: otherwise the
+      // step that checked a credential may simply have come earlier. New
+      // accounts have nothing to check yet.
+      const journey = eventName === 'AM-TREE-LOGIN-COMPLETED' ? journeyOf(row) : null;
+      if (journey && journey.nodes > 0 && journey.firstRequest === 1 && !journey.verified && !journey.registered) {
+        const tree = payload.entries?.[0]?.info?.treeName || 'unknown';
+        flag('no-authentication', journey.waited ? 'low' : 'medium',
+          `Journey ${tree} succeeded${who ? ` for ${who}` : ''} without a step known to check a credential${journey.waited ? '; it waited for an approval elsewhere' : '. A script or custom node may have checked one itself'}`, tree);
+      }
+      if (realm === '/' && !isClientLogin(payload)) {
         flag('admin-login', 'medium', `Login in the root realm, where tenant administrators sign in${who ? `: ${who}` : ''}`, who);
         privilegedAction = true;
       }
@@ -279,6 +318,13 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
         flag('access-denied-burst', 'medium',
           `${denied} denied requests (401/403) from ${payload.client.ip} within ${Math.round(limits.deniedRequestWindowMs / 1000)}s`, payload.client.ip);
       }
+    }
+
+    // One flag per row, for the worst of what it gives away. Never the value.
+    const secrets = findSecrets(payload).sort(bySeverity);
+    if (secrets.length > 0) {
+      const where = secrets.map((secret) => `${secret.label}${secret.path && secret.path !== 'message' ? ` (${secret.path})` : ''}`);
+      flag('secret-in-log', secrets[0].severity, `This entry contains ${where.join(' and ')}`, row.source);
     }
 
     if (privilegedAction && actor?.kind === 'ai-agent') {
@@ -317,6 +363,7 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
 
       if (row.traceId && payload.client?.ip) addressByTrace.set(row.traceId, payload.client.ip);
       notePlatformCall(row, payload);
+      noteJourneyNode(row, payload);
 
       const actor = actorFor(row, payload);
       return { ...row, risks: risksFor(row, payload, time, actor), actor };

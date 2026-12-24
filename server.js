@@ -1,15 +1,20 @@
 require('dotenv').config();
 
+const path = require('node:path');
 const { createSentinelServer, LOCAL_HOST } = require('./src/app');
 const CredentialStore = require('./src/credentials/credentialStore');
 const SavedTenants = require('./src/tenants/savedTenants');
 const TenantRegistry = require('./src/tenants/tenantRegistry');
+const { rememberIdentity } = require('./src/api/clientIdentity');
 
 const PORT = process.env.PORT || 3000;
 
+const tenantRegistry = new TenantRegistry();
+rememberIdentity(path.join(path.dirname(tenantRegistry.filePath), 'client-id'));
+
 const server = createSentinelServer({
   savedTenants: new SavedTenants({
-    tenantRegistry: new TenantRegistry(),
+    tenantRegistry,
     credentialStore: new CredentialStore()
   }),
   signals: {

@@ -305,7 +305,7 @@ test('starting a search again starts its pattern counts again', async () => {
 test('history search hides the noise categories that are switched on, but never a flagged row', async () => {
   const ownRequest = {
     timestamp: '2026-12-24T10:00:00Z', source: 'log-access', type: 'application/json',
-    payload: { eventName: 'LOG-ACCESS-OUTCOME', transactionId: 'own-11111111/0', http: { request: { method: 'GET', path: '/monitoring/logs', headers: { 'user-agent': ['aic-sentinel'] } } } }
+    payload: { eventName: 'LOG-ACCESS-OUTCOME', transactionId: 'own-11111111/0', http: { request: { method: 'GET', path: '/monitoring/logs', headers: { 'user-agent': [require('../../src/api/clientIdentity').userAgent()] } } } }
   };
   const tenants = { openClient: async () => ({ query: async () => ({ data: { result: [ownRequest, failedLogin(1)] } }), destroy() {} }) };
 
@@ -338,4 +338,23 @@ test('a journey is fetched by its tracking ID and the client is released', async
   assert.equal(destroyed, 1);
   assert.deepEqual([missing.status, missing.body.error], [400, 'Missing trackingId']);
   assert.equal(smuggled.status, 400);
+});
+
+test('recons and CIBA requests are fetched by ID, recons are listed without one, and clients are released', async () => {
+  let destroyed = 0;
+  const start = { timestamp: '2026-12-24T10:00:00Z', source: 'idm-recon', type: 'application/json', payload: { eventName: 'recon', entryType: 'start', reconId: 'recon-12345', mapping: 'csv_user', transactionId: 'txn-12345/0' } };
+  const tenants = { openClient: async () => ({ query: async () => ({ data: { result: [start] } }), destroy() { destroyed++; } }) };
+  const ask = (path, body) => call(tenants, 'POST', path, { tenantId: 'tenant-1', ...body });
+
+  const recon = await ask('/logs/recon', { reconId: 'recon-12345' });
+  const recons = await ask('/logs/recons', {});
+  const ciba = await ask('/logs/ciba', { trackingId: 'session-12345' });
+
+  assert.equal(recon.body.run.mapping, 'csv_user');
+  assert.deepEqual(recons.body.runs.map((run) => run.reconId), ['recon-12345']);
+  assert.equal(ciba.status, 200);
+  assert.equal(destroyed, 3);
+  assert.equal((await ask('/logs/recon', {})).body.error, 'Missing reconId');
+  assert.equal((await ask('/logs/ciba', {})).body.error, 'Missing trackingId');
+  assert.equal((await ask('/logs/recons', { apiSecret: 'x' })).status, 400);
 });

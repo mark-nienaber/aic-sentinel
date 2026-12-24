@@ -2,6 +2,8 @@ const express = require('express');
 const { normalizeLogEntry, createNoiseFilter } = require('../logs/logEntries');
 const { createSignalDetector } = require('../logs/signals');
 const { traceTransaction, traceJourney } = require('../logs/trace');
+const { traceRecon, listRecons } = require('../logs/recon');
+const { traceCiba } = require('../logs/ciba');
 const sources = require('../data/sources.json');
 const categories = require('../data/categories.json');
 
@@ -89,54 +91,40 @@ function createRouter({ savedTenants, signals = {} }) {
     }
   });
 
-  // One request end to end: { traceId, events, summary, truncated } (see src/logs/trace.js).
-  router.post('/logs/trace', async (req, res) => {
-    const body = req.body || {};
-    if (FORBIDDEN_CREDENTIAL_FIELDS.some((field) => Object.hasOwn(body, field))) {
-      return res.status(400).json({ error: 'Browser credentials and custom headers are not accepted' });
-    }
+  // Look one thing up in the tenant: every such route takes a saved tenant, a
+  // time window and at most one ID, and answers with what `find` resolves to.
+  function lookup(path, idField, failure, find) {
+    router.post(path, async (req, res) => {
+      const body = req.body || {};
+      if (FORBIDDEN_CREDENTIAL_FIELDS.some((field) => Object.hasOwn(body, field))) {
+        return res.status(400).json({ error: 'Browser credentials and custom headers are not accepted' });
+      }
 
-    const { tenantId, transactionId, beginTime, endTime } = body;
-    if (!tenantId) return res.status(400).json({ error: 'Missing tenantId' });
-    if (typeof transactionId !== 'string' || !transactionId.trim()) {
-      return res.status(400).json({ error: 'Missing transactionId' });
-    }
+      const { tenantId, beginTime, endTime } = body;
+      if (!tenantId) return res.status(400).json({ error: 'Missing tenantId' });
+      const id = idField ? body[idField] : undefined;
+      if (idField && (typeof id !== 'string' || !id.trim())) {
+        return res.status(400).json({ error: `Missing ${idField}` });
+      }
 
-    let client;
-    try {
-      client = await savedTenants.openClient(tenantId);
-      res.json(await traceTransaction(client, { transactionId, beginTime, endTime, signals }));
-    } catch (error) {
-      res.status(400).json({ error: error.message || 'Trace failed' });
-    } finally {
-      client?.destroy();
-    }
-  });
+      let client;
+      try {
+        client = await savedTenants.openClient(tenantId);
+        res.json(await find(client, { ...(idField && { [idField]: id.trim() }), beginTime, endTime, signals }));
+      } catch (error) {
+        res.status(400).json({ error: error.message || failure });
+      } finally {
+        client?.destroy();
+      }
+    });
+  }
 
-  // A whole journey, by the tracking ID of its authentication session:
-  // { journeyId, events, steps, requests, summary, truncated } (see src/logs/trace.js).
-  router.post('/logs/journey', async (req, res) => {
-    const body = req.body || {};
-    if (FORBIDDEN_CREDENTIAL_FIELDS.some((field) => Object.hasOwn(body, field))) {
-      return res.status(400).json({ error: 'Browser credentials and custom headers are not accepted' });
-    }
-
-    const { tenantId, trackingId, beginTime, endTime } = body;
-    if (!tenantId) return res.status(400).json({ error: 'Missing tenantId' });
-    if (typeof trackingId !== 'string' || !trackingId.trim()) {
-      return res.status(400).json({ error: 'Missing trackingId' });
-    }
-
-    let client;
-    try {
-      client = await savedTenants.openClient(tenantId);
-      res.json(await traceJourney(client, { trackingId, beginTime, endTime, signals }));
-    } catch (error) {
-      res.status(400).json({ error: error.message || 'Journey trace failed' });
-    } finally {
-      client?.destroy();
-    }
-  });
+  // What each answers with is described where it is built, in src/logs.
+  lookup('/logs/trace', 'transactionId', 'Trace failed', traceTransaction);
+  lookup('/logs/journey', 'trackingId', 'Journey trace failed', traceJourney);
+  lookup('/logs/ciba', 'trackingId', 'CIBA trace failed', traceCiba);
+  lookup('/logs/recon', 'reconId', 'Recon trace failed', traceRecon);
+  lookup('/logs/recons', null, 'Listing recons failed', listRecons);
 
   return router;
 }

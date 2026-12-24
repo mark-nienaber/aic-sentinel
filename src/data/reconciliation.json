@@ -1,0 +1,32 @@
+{
+  "comment": "What each reconciliation situation means and what to look at. Situations and actions: https://docs.pingidentity.com/pingoneaic/identities/advanced-sync-situation-rules.html",
+  "situations": {
+    "CONFIRMED": { "meaning": "Source and target both exist and are linked." },
+    "FOUND": { "meaning": "The correlation query matched one target that was not linked yet." },
+    "ABSENT": { "meaning": "The source has no matching target.", "check": "If a target should already exist, check the correlation query." },
+    "AMBIGUOUS": { "meaning": "The source matches several targets, so none was chosen.", "check": "Make the correlation query match on something unique, or remove the duplicates." },
+    "MISSING": { "meaning": "The source is linked to a target that no longer exists.", "check": "The target was probably deleted outside IDM. Unlink it or create it again." },
+    "FOUND_ALREADY_LINKED": { "meaning": "The matching target is already linked to a different source.", "check": "Two source records describe the same target. Look for a duplicate in the source." },
+    "UNQUALIFIED": { "meaning": "The source does not pass the mapping's validSource check, but a target exists.", "check": "If it should qualify, check the validSource script." },
+    "UNASSIGNED": { "meaning": "The target exists with no link and no matching source.", "check": "Normal for accounts created directly in the target. If they should come from the source, check the correlation query and the source query." },
+    "SOURCE_MISSING": { "meaning": "The target is linked, but its source record is gone.", "check": "The action here decides whether the target account is deleted." },
+    "LINK_ONLY": { "meaning": "Only the link is left: the target was not found.", "check": "A stale link. Unlink it." },
+    "ALL_GONE": { "meaning": "The source was removed and there is no link or match left." },
+    "SOURCE_IGNORED": { "meaning": "The source does not pass the mapping's validSource check." },
+    "TARGET_IGNORED": { "meaning": "The target does not pass the mapping's validTarget check." },
+    "TARGET_CHANGED": { "meaning": "The target was changed outside this mapping." },
+    "SOURCE_TARGET_CONFLICT": { "meaning": "Source and target both changed and disagree." }
+  },
+  "actions": {
+    "CREATE": "created and linked a target",
+    "UPDATE": "linked and updated the target",
+    "DELETE": "deleted and unlinked the target",
+    "LINK": "linked the target",
+    "UNLINK": "removed the link",
+    "EXCEPTION": "flagged as an exception",
+    "IGNORE": "changed nothing",
+    "REPORT": "reported only, changed nothing",
+    "NOREPORT": "did nothing",
+    "ASYNC": "left to another process"
+  }
+}

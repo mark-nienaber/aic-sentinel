@@ -5,6 +5,8 @@
  */
 const shippedCategories = require('../data/categories.json').noiseCategories || [];
 
+const { userAgent } = require('../api/clientIdentity');
+
 const MAX_MESSAGE_LENGTH = 500;
 const MAX_PREVIEW_LENGTH = 120;
 
@@ -183,29 +185,25 @@ function createNoiseFilter(enabledCategoryIds, categories = shippedCategories) {
     prefixes.push(...(category.prefixes || []));
   }
 
-  const userAgents = [];
-  for (const category of categories) {
-    if (enabled.has(category.id)) userAgents.push(...(category.logRequestUserAgents || []).map((agent) => agent.toLowerCase()));
-  }
+  const hidesOwnRequests = categories.some((category) => category.ownLogRequests && enabled.has(category.id));
 
-  if (loggers.size === 0 && prefixes.length === 0 && userAgents.length === 0) return () => false;
+  if (loggers.size === 0 && prefixes.length === 0 && !hidesOwnRequests) return () => false;
 
   return (raw) => {
     if (raw?.type === 'text/plain' && loggers.has('text/plain')) return true;
-    if (userAgents.length > 0 && isLogRequestBy(raw?.payload, userAgents)) return true;
+    if (hidesOwnRequests && isOwnLogRequest(raw?.payload)) return true;
     const logger = raw?.payload?.logger;
     if (typeof logger !== 'string') return false;
     return loggers.has(logger) || prefixes.some((prefix) => logger.startsWith(prefix));
   };
 }
 
-// A request to the tenant's log API made by one of the named clients. The
-// tenant audits those requests, so a log viewer sees itself reading logs.
-function isLogRequestBy(payload, userAgents) {
+// This installation's own request to the tenant's log API, which the tenant
+// audits like any other. Only the exact name counts: see clientIdentity.js.
+function isOwnLogRequest(payload) {
   if (!payload || payload.eventName !== 'LOG-ACCESS-OUTCOME') return false;
   const header = payload.http?.request?.headers?.['user-agent'];
-  const userAgent = String(Array.isArray(header) ? header[0] : header || '').toLowerCase();
-  return userAgents.some((agent) => userAgent.startsWith(agent));
+  return (Array.isArray(header) ? header[0] : header) === userAgent();
 }
 
 module.exports = { normalizeLogEntry, createNoiseFilter, traceIdOf, principalOf };

@@ -391,3 +391,37 @@ test('a password spray that doubles in size is raised again', () => {
   assert.equal(severityOf(results[8], 'password-spray'), 'low');
   assert.equal(severityOf(results[9], 'password-spray'), 'high');
 });
+
+// ── Journeys that check nothing ─────────────────────────────────────────
+const journeyRun = (nodes, { session = 'sess-1', txn = 'jrn-1', tree = 'Probe' } = {}) => {
+  const detector = createSignalDetector();
+  for (const [nodeType, nodeOutcome] of nodes) {
+    detector.annotate(row({ eventName: 'AM-NODE-LOGIN-COMPLETED', transactionId: `${txn}/0`, trackingIds: [session], entries: [{ info: { treeName: tree, nodeType, nodeOutcome } }] }));
+  }
+  return detector.annotate(row(login('jane.doe', 'SUCCESSFUL', { transactionId: `${txn}/0`, trackingIds: [session], entries: [{ info: { treeName: tree } }] })));
+};
+
+test('a journey that succeeds without checking any credential is a medium risk about that journey', () => {
+  const [risk] = journeyRun([['UsernameCollectorNode', 'outcome'], ['ScriptedDecisionNode', 'created']]).risks;
+
+  assert.deepEqual([risk.id, risk.severity, risk.subject], ['no-authentication', 'medium', 'Probe']);
+});
+
+test('a checked credential, a new account or a half-seen journey is not flagged; a failed check does not count', () => {
+  assert.deepEqual(ids(journeyRun([['UsernameCollectorNode', 'outcome'], ['DataStoreDecisionNode', 'true']])), []);
+  assert.deepEqual(ids(journeyRun([['ValidatedPasswordNode', 'outcome'], ['CreateObjectNode', 'CREATED']])), []);
+  assert.deepEqual(ids(journeyRun([['ScriptedDecisionNode', 'true']], { txn: 'jrn-request-3' })), []);
+  assert.deepEqual(ids(journeyRun([['WebAuthnAuthenticationNode', 'noDevice']])), ['no-authentication']);
+});
+
+test('an administrator login is flagged whatever the account is called', () => {
+  assert.deepEqual(ids(createSignalDetector().annotate(row(login('org-evil-client', 'SUCCESSFUL', { realm: '/' })))), ['admin-login']);
+});
+
+test('an entry holding a secret is flagged without repeating it', () => {
+  const [risk] = createSignalDetector().annotate(row({ eventName: 'recon', targetObject: { password: `{SSHA512}${'q7'.repeat(20)}` } }, { source: 'idm-recon' })).risks;
+
+  assert.deepEqual([risk.id, risk.severity], ['secret-in-log', 'medium']);
+  assert.match(risk.reason, /a password hash \(targetObject\.password\)/);
+  assert.doesNotMatch(risk.reason, /q7q7/);
+});

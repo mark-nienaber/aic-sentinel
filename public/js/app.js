@@ -9,10 +9,14 @@ const RISK_LABELS = {
   'environment-change': 'Environment change',
   'credential-change': 'Password change',
   'access-denied-burst': 'Denied burst',
-  'agent-privileged-action': 'Agent privileged action'
+  'agent-privileged-action': 'Agent privileged action',
+  'no-authentication': 'No authentication',
+  'secret-in-log': 'Secret in log'
 };
 
 const ROW_BATCH = 300; // rows drawn at a time
+const HOUR = 60 * 60 * 1000;
+const RECON_WINDOW = 12 * HOUR - 60 * 1000; // either side; the tenant allows 24 hours in all
 
 document.addEventListener('alpine:init', () => {
   Alpine.data('app', () => ({
@@ -130,6 +134,22 @@ document.addEventListener('alpine:init', () => {
     showExport: false,
     exportFormat: 'json',
     exportScope: 'filtered',
+    exportMasked: true,
+
+    // Recons
+    showRecons: false,
+    recons: [],
+    reconsDay: 0,
+    reconsLoading: false,
+    reconsError: '',
+    reconsTruncated: false,
+    reconIdToOpen: '',
+    reconGroup: '',
+    reconLimit: 50,
+
+    // Names for IDs: learnt from loaded entries, and given by the user
+    learntNames: {},
+    givenNames: {},
 
     // History
     showHistory: false,
@@ -228,6 +248,7 @@ document.addEventListener('alpine:init', () => {
       try {
         this.wrapLines = localStorage.getItem('aic-sentinel-wrap-lines') === '1';
         this.showIncidents = localStorage.getItem('aic-sentinel-incidents') !== '0';
+        this.givenNames = JSON.parse(localStorage.getItem('aic-sentinel-names') || '{}');
         const width = Number(localStorage.getItem('aic-sentinel-trace-width'));
         if (width > 0) this.traceWidth = width;
       } catch {}
@@ -351,6 +372,8 @@ document.addEventListener('alpine:init', () => {
 
     isTraced(log) {
       if (!this.traceOpen || !log.transactionId) return false;
+      if (this.trace.scope === 'recon') return Boolean(log.payload) && log.payload.reconId === this.trace.traceId;
+      if (this.trace.scope === 'ciba') return this.trace.steps.some(step => step.requestId === log.traceId);
       const id = log.traceId || log.transactionId;
       if (this.trace.scope === 'journey') return (this.trace.requests || []).some(request => request.traceId === id);
       return id === this.trace.traceId;
@@ -550,7 +573,10 @@ document.addEventListener('alpine:init', () => {
 
       // Level filter
       if (this.logLevelFilter !== 'ALL') {
-        result = result.filter(l => l.level === this.logLevelFilter);
+        // The same severity goes by different names in AM, IDM and Java's logger.
+        const same = { ERROR: ['ERROR', 'SEVERE'], WARN: ['WARN', 'WARNING'], WARNING: ['WARN', 'WARNING'] };
+        const wanted = same[this.logLevelFilter] || [this.logLevelFilter];
+        result = result.filter(l => wanted.includes(l.level));
       }
 
       // Risk and actor filters
@@ -585,7 +611,7 @@ document.addEventListener('alpine:init', () => {
       if (this.textSearch) {
         const q = this.textSearch.toLowerCase();
         result = result.filter(l =>
-          (l.message && l.message.toLowerCase().includes(q)) ||
+          (l.message && this.named(l.message).toLowerCase().includes(q)) ||
           (l.logger && l.logger.toLowerCase().includes(q)) ||
           (l._payloadStr && l._payloadStr.toLowerCase().includes(q))
         );
@@ -697,6 +723,7 @@ document.addEventListener('alpine:init', () => {
         log.expanded = false;
         log._payloadStr = JSON.stringify(log.payload);
       }
+      this._learnNames(newLogs);
       // Prepend newest first (reverse the chronological batch, then unshift)
       this.logs.unshift(...newLogs.reverse());
       // Trim old logs from the end
@@ -888,7 +915,10 @@ document.addEventListener('alpine:init', () => {
 
     // Export
     exportLogs() {
-      const data = this.exportScope === 'filtered' ? this.filteredLogs : this.logs;
+      const chosen = this.exportScope === 'filtered' ? this.filteredLogs : this.logs;
+      const data = this.exportMasked
+        ? chosen.map(log => ({ ...log, message: maskSecrets(log.message), payload: maskSecrets(log.payload) }))
+        : chosen;
       let content, ext, mime;
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
 
@@ -954,7 +984,9 @@ document.addEventListener('alpine:init', () => {
     },
 
     _exportAsCsv(data) {
-      const escape = (v) => '"' + String(v || '').replace(/"/g, '""') + '"';
+      // A spreadsheet runs a cell that starts like a formula, and log content
+      // such as a username is chosen by whoever sent the request.
+      const escape = (v) => '"' + String(v || '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""') + '"';
       let lines = ['timestamp,source,level,logger,transactionId,message,payloadJson,risks,actor'];
       for (const log of data) {
         lines.push([
@@ -1006,9 +1038,11 @@ document.addEventListener('alpine:init', () => {
     // Follow one request end to end. AIC numbers each event of a request
     // (id/0, id/1, ...), so trace on the shared part. What is already on
     // screen is shown at once; the full trace is then fetched from the tenant.
-    async traceTransaction(log) {
+    async traceTransaction(log, { requestOnly = false } = {}) {
       const id = log.traceId || log.transactionId;
       if (!id) return;
+      // Part of a recon: the recon is what someone wants to follow.
+      if (!requestOnly && log.payload && log.payload.reconId) return this.openRecon(log.payload.reconId, log);
       // The list is left as it is, with this request's rows highlighted, so
       // the next request is one click away.
       this.historyTxnId = id;
@@ -1115,14 +1149,212 @@ document.addEventListener('alpine:init', () => {
     },
 
     showRequestOnly() {
-      if (this.trace && this.trace.origin) this.traceTransaction(this.trace.origin);
+      if (this.trace && this.trace.origin) this.traceTransaction(this.trace.origin, { requestOnly: true });
+    },
+
+    // Open something larger than a request in the trace panel, found in the
+    // tenant by an ID its entries share.
+    async _openByID(scope, id, { origin = null, at = Date.now(), reach = HOUR, path, field, read }) {
+      const request = ++this._traceRequestCounter;
+      const isCurrent = () => this.trace && this.trace.request === request;
+      if (!this.showTrace) this._traceReturnFocus = document.activeElement;
+      this.trace = { traceId: id, scope, request, origin, events: [], steps: [], requests: [], summary: null, recon: null, ciba: null, truncated: false, complete: false };
+      this.traceError = '';
+      this.showTrace = true;
+      this.traceLoading = true;
+      try {
+        const res = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: this.selectedTenantId,
+            [field]: id,
+            beginTime: new Date(at - reach).toISOString(),
+            endTime: new Date(Math.min(at + reach, Date.now())).toISOString()
+          })
+        });
+        const data = await res.json();
+        if (!isCurrent()) return;
+        if (data.error) this.traceError = data.error;
+        else this.trace = { ...this.trace, ...read(data), truncated: Boolean(data.truncated), complete: true };
+      } catch (e) {
+        if (isCurrent()) this.traceError = 'Network error: ' + e.message;
+      } finally {
+        if (isCurrent()) this.traceLoading = false;
+      }
+    },
+
+    // ── Recons ──────────────────────────────────────────────────────────
+    openRecon(reconId, origin = null, at = null) {
+      const when = at || Date.parse(origin && origin.timestamp) || Date.now();
+      this.reconGroup = '';
+      this.reconLimit = 50;
+      return this._openByID('recon', reconId, {
+        origin, at: when, reach: RECON_WINDOW, path: '/api/logs/recon', field: 'reconId',
+        read: (recon) => {
+          this._learnNames(recon.objects);
+          return { recon: { ...recon, objects: recon.objects.map((object, index) => ({ ...object, index, expanded: object.failed && index < 3 })) } };
+        }
+      });
+    },
+
+    openReconByID() {
+      const id = this.reconIdToOpen.trim();
+      if (!id) return;
+      this.showRecons = false;
+      this.openRecon(id, null, this._reconsWindow().end - RECON_WINDOW);
+    },
+
+    _reconsWindow() {
+      const end = Date.now() - this.reconsDay * 24 * HOUR;
+      return { begin: end - 24 * HOUR + 60 * 1000, end };
+    },
+
+    toggleRecons() {
+      this.showRecons = !this.showRecons;
+      if (this.showRecons) this.loadRecons();
+    },
+
+    async loadRecons() {
+      const day = this.reconsDay = Number(this.reconsDay) || 0;
+      const { begin, end } = this._reconsWindow();
+      this.reconsLoading = true;
+      this.reconsError = '';
+      this.recons = [];
+      try {
+        const res = await fetch('/api/logs/recons', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenantId: this.selectedTenantId, beginTime: new Date(begin).toISOString(), endTime: new Date(end).toISOString() })
+        });
+        const data = await res.json();
+        if (day !== Number(this.reconsDay)) return; // another day was chosen meanwhile
+        if (data.error) this.reconsError = data.error;
+        else {
+          this.recons = data.runs;
+          this.reconsTruncated = data.truncated;
+        }
+      } catch (e) {
+        this.reconsError = 'Network error: ' + e.message;
+      } finally {
+        if (day === Number(this.reconsDay)) this.reconsLoading = false;
+      }
+    },
+
+    openReconRun(run) {
+      this.showRecons = false;
+      this.openRecon(run.reconId, null, Date.parse(run.startedAt || run.endedAt));
+    },
+
+    // One word for how a recon went. SUCCESS only means it ran to the end.
+    reconState(run) {
+      if (!run) return { text: '', mark: 'mark-plain' };
+      if (!run.finished) return { text: 'not finished', mark: 'mark-medium' };
+      if (run.state && run.state !== 'SUCCESS') return { text: run.state.toLowerCase(), mark: 'mark-high' };
+      if (run.failed > 0) return { text: `finished, ${run.failed} failed`, mark: 'mark-high' };
+      return { text: 'finished', mark: 'mark-ok' };
+    },
+
+    reconChanges(run) {
+      if (!run) return '';
+      const parts = [['created', run.created], ['updated', run.updated], ['deleted', run.deleted], ['linked', run.linked]]
+        .filter(([, count]) => count > 0).map(([what, count]) => `${count} ${what}`);
+      return parts.join(', ') || (run.finished ? 'nothing changed' : '');
+    },
+
+    get reconObjects() {
+      const recon = this.trace && this.trace.recon;
+      if (!recon) return [];
+      // Nothing chosen: what failed or changed, or everything if nothing did.
+      if (this.reconGroup) return recon.objects.filter(object => object.group === this.reconGroup);
+      const notable = recon.objects.filter(object => object.failed || object.changed);
+      return notable.length > 0 ? notable : recon.objects;
+    },
+
+    get reconObjectsTitle() {
+      const recon = this.trace && this.trace.recon;
+      if (!recon) return '';
+      const count = this.reconObjects.length;
+      const group = recon.groups.find(item => item.key === this.reconGroup);
+      if (group) return `${count} ${group.situation || 'unknown'}, ${group.action || 'no action'}`;
+      return recon.objects.some(object => object.failed || object.changed) ? `${count} failed or changed` : `All ${count} objects`;
+    },
+
+    // ── CIBA ────────────────────────────────────────────────────────────
+    openCiba() {
+      const { summary, origin, events } = this.trace;
+      const at = Date.parse(events[0] && events[0].timestamp) || Date.now();
+      return this._openByID('ciba', summary.journeyTrackingId, {
+        origin, at, path: '/api/logs/ciba', field: 'trackingId',
+        read: (ciba) => ({
+          ciba, steps: ciba.steps, summary: ciba.summary,
+          events: ciba.events.map(event => ({ ...event, expanded: false }))
+        })
+      });
+    },
+
+    cibaOutcome(ciba) {
+      return { issued: { text: 'token issued', mark: 'mark-ok' }, refused: { text: 'refused', mark: 'mark-high' } }[ciba && ciba.outcome] ||
+        { text: 'waiting for the customer', mark: 'mark-medium' };
+    },
+
+    laneName(step) {
+      return { agent: 'Agent', tenant: 'Tenant', customer: 'Customer' }[step.lane];
+    },
+
+    // ── Names for IDs ───────────────────────────────────────────────────
+    get names() {
+      return { ...this.learntNames, ...this.givenNames };
+    },
+
+    named(text) {
+      return withNames(text, this.names);
+    },
+
+    _learnNames(rows) {
+      const learnt = {};
+      for (const row of rows) {
+        for (const [id, name] of Object.entries(namesInPayload(row.payload))) {
+          // A real name beats "service account …", whichever is seen last.
+          if (!/^service account /.test(name) || !this.learntNames[id]) learnt[id] = name;
+        }
+      }
+      if (Object.keys(learnt).some(id => this.learntNames[id] !== learnt[id])) this.learntNames = { ...this.learntNames, ...learnt };
+    },
+
+    giveName(id) {
+      const name = window.prompt(`Name to show for ${id}. Leave empty to remove it. Kept in this browser only.`, this.names[id.toLowerCase()] || '');
+      if (name === null) return;
+      const names = { ...this.givenNames };
+      if (name.trim()) names[id.toLowerCase()] = name.trim().slice(0, 80);
+      else delete names[id.toLowerCase()];
+      this.givenNames = names;
+      this._remember('aic-sentinel-names', JSON.stringify(names));
+    },
+
+    // What the panel is showing, in its title and its status line.
+    get traceTitle() {
+      return { journey: 'Journey', recon: 'Recon', ciba: 'CIBA request' }[this.trace && this.trace.scope] || 'Request trace';
+    },
+
+    get traceIdName() {
+      return { journey: 'tracking ID of this journey', recon: 'recon ID', ciba: 'tracking ID of this CIBA request' }[this.trace && this.trace.scope] || 'request ID';
+    },
+
+    get traceStatus() {
+      const trace = this.trace;
+      if (!trace) return '';
+      if (trace.scope === 'journey') return `Whole journey from the tenant: ${trace.requests.length} ${trace.requests.length === 1 ? 'request' : 'requests'}.`;
+      if (trace.scope === 'recon') return trace.recon && trace.recon.run.mapping ? 'Whole recon from the tenant.' : 'No entries with this recon ID were logged in this period.';
+      if (trace.scope === 'ciba') return 'Whole CIBA request from the tenant.';
+      return 'Full trace from the tenant, across AM and IDM.';
     },
 
     // Steps of the journey, with a line wherever the person was shown a
     // screen and how long they took on it.
     get journeyStepRows() {
       const trace = this.trace;
-      if (!trace || !trace.steps) return [];
+      if (!trace || !trace.steps || trace.scope === 'ciba') return [];
       const waited = new Map((trace.requests || []).map(request => [request.traceId, request.waitedMs]));
       const rows = [];
       let number = 0;
@@ -1254,7 +1486,8 @@ document.addEventListener('alpine:init', () => {
       }
       if (event.key === 'Escape') {
         if (this.inspected) { this.closeInspector(); return; }
-        if (this.showSettings || this.showHistory || this.showExport || this.showNoiseDropdown) {
+        if (this.showSettings || this.showHistory || this.showRecons || this.showExport || this.showNoiseDropdown) {
+          this.showRecons = false;
           this.showSettings = false;
           this.showHistory = false;
           this.showExport = false;

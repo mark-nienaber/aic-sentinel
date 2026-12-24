@@ -7,9 +7,7 @@
       "noise": "high",
       "defaultEnabled": true,
       "loggers": [],
-      "logRequestUserAgents": [
-        "aic-sentinel"
-      ]
+      "ownLogRequests": true
     },
     {
       "id": "session-tokens",

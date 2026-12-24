@@ -72,6 +72,10 @@ function summarize(events, isPlatformService = () => false) {
     // The tracking ID of the authentication session, which every request of
     // the journey shares. Null when the request ran no journey.
     journeyTrackingId: events.find((event) => JOURNEY_EVENTS.has(event.payload.eventName) && event.trackingIds.length > 0)?.trackingIds[0] || null,
+    // Whether the request belongs to something larger that has its own view.
+    reconId: events.find((event) => event.payload.reconId)?.payload.reconId || null,
+    isCiba: events.some((event) => /\/bc-authorize$/.test(event.payload.http?.request?.path || '') ||
+      event.payload.request?.detail?.grant_type === 'urn:openid:params:grant-type:ciba'),
     problems: events.filter((event) => PROBLEM_LEVELS.has(String(event.level).toUpperCase())).length,
     risks: [...risks.values()].sort(bySeverity),
     actor: events.find((event) => event.actor && !event.actor.inherited)?.actor || null
@@ -267,4 +271,10 @@ async function traceJourney(client, { trackingId, sources = DEFAULT_SOURCES, beg
   return { ...buildJourney(trackingId, own, { signals }), truncated: Boolean(cookie) || requestIds.length > wanted.size };
 }
 
-module.exports = { traceTransaction, traceJourney, buildTrace, buildJourney };
+/** Raw entries of any number of requests as { events, summary }. */
+function buildTimeline(rawEntries, { signals } = {}) {
+  const { events, detector } = timeline(rawEntries, { signals });
+  return { events, summary: summarize(events, detector.isPlatformService) };
+}
+
+module.exports = { DEFAULT_SOURCES, buildTimeline, traceTransaction, traceJourney, buildTrace, buildJourney };

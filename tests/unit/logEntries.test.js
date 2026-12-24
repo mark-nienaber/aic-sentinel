@@ -172,14 +172,16 @@ test('a lowercase severity is shown as an uppercase level, like every other sour
 });
 
 test('the viewer\'s own requests to the log API are noise; anyone else\'s are not', () => {
-  const isNoise = createNoiseFilter(['own'], [{ id: 'own', loggers: [], logRequestUserAgents: ['aic-sentinel'] }]);
+  const isNoise = createNoiseFilter(['own'], [{ id: 'own', loggers: [], ownLogRequests: true }]);
   const logRequest = (userAgent) => ({
     type: 'application/json', source: 'log-access',
     payload: { eventName: 'LOG-ACCESS-OUTCOME', http: { request: { headers: userAgent ? { 'user-agent': [userAgent] } : {} } } }
   });
 
-  assert.equal(isNoise(logRequest('aic-sentinel')), true);
+  assert.equal(isNoise(logRequest(require('../../src/api/clientIdentity').userAgent())), true);
   assert.equal(isNoise(logRequest('python-requests/2.32.5')), false);
+  assert.equal(isNoise(logRequest('aic-sentinel')), false, 'borrowing the name hides nothing');
+  assert.equal(isNoise(logRequest('aic-sentinel/' + '0'.repeat(32))), false);
   assert.equal(isNoise(logRequest(null)), false);
 });
 

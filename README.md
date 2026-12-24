@@ -21,14 +21,17 @@ What it does:
 - **Readable messages** that pull out the event name, principal, journey name, outcome, HTTP method and path, and similar fields so you do not have to expand every row
 - **Transaction tracing**: click a request ID and the whole request opens beside the list as a timeline across AM and IDM, with its duration, who made it, where from, and how it ended
 - **Whole journeys**: a login that ran as several requests is joined into one timeline, node by node, with the outcome of each
+- **Recons made readable**: one line for each run, then why objects failed, what was found and what changed, without looking up a recon ID or `recon/assoc`
+- **CIBA requests**: the agent's request, the customer's approval and the token in one timeline
 - **Incidents**: flagged entries that belong together are grouped, so a brute force reads as one thing to look at
 - **Nothing cut off**: long lines wrap on demand, every entry opens in a full view, and the trace panel can be resized or given the full width
 - **Dark and light themes**
-- **Risk flags** on events worth a second look: brute force and password spray patterns, administrator logins, configuration, secret and promotion changes, password changes, and bursts of denied requests
+- **Risk flags** on events worth a second look: brute force and password spray patterns, administrator logins, configuration, secret and promotion changes, password changes, bursts of denied requests, journeys that check no credential, and secrets written to the log
 - **AI agent and automation detection**: requests made by AI agents, scripts, and service accounts are labelled, and a privileged action by an AI agent is escalated
 - **Historical search** by time range, with pagination and a banner that lets you return to live tailing
 - **Saved connections** for multiple tenants, with credentials kept in your operating system keychain
-- **Export** to JSON, plain text, or CSV
+- **Names instead of IDs**, learnt from the loaded entries or given by you
+- **Export** to JSON, plain text, or CSV, with secrets masked
 
 ## Design Philosophy and Related Tools
 
@@ -160,7 +163,7 @@ Every successful connection is saved automatically.
 | Filter | Description |
 |--------|-------------|
 | **Sources** | Choose which log sources to include (AM, IDM, or individual sub sources) |
-| **Level** | Show only ERROR, WARNING, INFO, or DEBUG entries |
+| **Level** | Show only ERROR (including SEVERE), WARNING, INFO, or DEBUG entries |
 | **Search** | Free text search across messages, logger names, and full payloads |
 | **Risk** | Show only rows with a risk flag, or only high risk rows |
 | **Actor** | Show only rows from AI agents, from other automation, or both |
@@ -219,7 +222,33 @@ This is useful for following an authentication flow, an OAuth token exchange, or
 
 ### IDM Reconciliation and Sync
 
-Recon rows say what happened rather than just "recon". Each object shows its status, the situation found, the action taken, both object IDs and the mapping. The last row gives the totals and how long it took. Trace any of them to see the whole recon, including the request that started it.
+Click **Recons** in the header to list the runs of the last 24 hours, or of any earlier day the tenant still keeps. Each line shows the mapping, how the run ended, how many objects it compared, what it changed, how long it took and who started it. Click a run to open it. If you already have a recon ID, choose the day it ran and paste the ID.
+
+You can also click the request ID of any recon row in the log list.
+
+The recon view answers the usual questions in order:
+
+1. **How did it go?** Totals for compared, failed and changed. IDM reports `SUCCESS` when a recon runs to the end, even if objects failed, so failures are shown separately.
+2. **Why did objects fail?** The same failure on many objects is one line with a count and a few examples.
+3. **What did it find?** One line for each situation and action, with what the situation means and what to check. Choose a line to list its objects.
+4. **Which objects?** Failed and changed objects first, or all of them if nothing failed or changed. Open one for its source and target IDs, several matching targets if there were any, what else was logged about it, and the entry itself.
+5. **Was it something else?** Errors IDM logged while the recon ran, which may be unrelated, and the slowest phases.
+
+**Show only the request I opened** goes back to the single request. Everything comes from the audit log, so no IDM administrator token is needed. A very large recon is not listed whole: its totals and failures are fetched first, and the view says that it is incomplete. Opening a recon uses a few of the tenant's requests per minute.
+
+Rows in the log list say what happened too: status, situation, action, both object IDs and the mapping.
+
+### CIBA Requests
+
+In a backchannel (CIBA) login an agent asks for a customer to be authenticated, then asks for the token repeatedly until the customer approves. Trace any request of it and choose **Show the whole CIBA request** to see the agent, the tenant and the customer in one timeline, with the repeated token requests folded into one line and the result at the top.
+
+The log has nothing that ties the customer's approval to the agent's request. Those steps are matched by user and time, and the view says so.
+
+### Names for IDs
+
+IDM logs often identify people only by ID. Sentinel learns names from the entries it has loaded (successful logins, and user objects in recon entries) and shows them in messages, incidents and traces. The ID stays in the entry's details, and search finds either. Click a name or ID beside **Who** in a trace to give it a name of your own.
+
+Learnt names are forgotten when you close or reload the page. Names you give are kept in your browser's local storage.
 
 ### Risk Flags
 
@@ -236,6 +265,8 @@ Sentinel marks events that deserve a second look. A flag is a prompt to investig
 | **Config change** | Medium | An AM or IDM configuration change (reads are ignored) |
 | **Password change** | Medium | A self service password change, or an IDM update that changed a password |
 | **Denied burst** | Medium | 20 requests answered 401 or 403 from one address within a minute |
+| **Secret in log** | High or medium | An entry holds a password, token, key or social security number (high), or a password hash (medium). The flag says which field, never the value. IDM recon entries copy whole user objects, so they often hold password hashes. |
+| **No authentication** | Medium or low | A journey succeeded and no step checked a credential. Low when it waited for an approval elsewhere. Registration journeys, and journeys only partly loaded, are not flagged. |
 | **Failed login** | Low | Any failed login |
 
 Many people can share one address, such as an office or a VPN. Once a brute force or password spray has been raised for an address, later failures from it join the same incident without each being high again, until the pattern doubles in size or stops for five minutes.
@@ -286,6 +317,10 @@ Click the export icon in the toolbar.
 | **CSV** | Columns: timestamp, source, level, logger, transactionId, message, payloadJson, risks, actor |
 
 You can export everything in the buffer or only the entries currently visible after filtering.
+
+**Mask secrets** is on by default. It replaces passwords, password hashes, tokens, keys and social security numbers with a label such as `[masked token]`. It works from field names and known formats, so check a file before you share it. Names, email addresses and IP addresses are not masked.
+
+In CSV files, a cell that starts like a formula gets a leading apostrophe, so a spreadsheet does not run it.
 
 ### Settings
 
@@ -348,7 +383,7 @@ Noise category choices and muted loggers are remembered in your browser's local 
 npm run test:unit
 ```
 
-These use Node's built in test runner and run offline. The keychain and the tenant network calls are replaced with fakes. They cover the origin and DNS policy, the local only request checks, the tenant registry, the credential store (including the in memory fallback), the saved tenant lifecycle (onboard, forget, open a client), the log API client and its error kinds (against a local stand-in tenant), log row normalization, trace IDs and noise filtering, risk flags and AI agent detection, the request trace and journey builders, the HTTP routes, the WebSocket tail manager, the assembled server (static UI, API and socket origin checks), the frontend asset and CSP checks, the layout helpers (panel sizing, the risk rail, logger shortening, row batches), and incident grouping.
+These use Node's built in test runner and run offline. The keychain and the tenant network calls are replaced with fakes. They cover the origin and DNS policy, the local only request checks, the tenant registry, the credential store (including the in memory fallback), the saved tenant lifecycle (onboard, forget, open a client), the log API client and its error kinds (against a local stand-in tenant), log row normalization, trace IDs and noise filtering, risk flags and AI agent detection, the request trace and journey builders, recons, CIBA requests, finding and masking secrets, names for IDs, the HTTP routes, the WebSocket tail manager, the assembled server (static UI, API and socket origin checks), the frontend asset and CSP checks, the layout helpers (panel sizing, the risk rail, logger shortening, row batches), and incident grouping.
 
 ### Rebuilding the stylesheet
 
@@ -383,6 +418,7 @@ aic-sentinel/
 ├── src/
 │   ├── app.js                 # Assembles the HTTP and WebSocket server
 │   ├── api/
+│   │   ├── clientIdentity.js  # The name Sentinel gives itself, so it can hide its own requests
 │   │   ├── logClient.js       # AIC Monitoring API client (tail and query)
 │   │   └── rateLimiter.js     # Tracks X-RateLimit headers
 │   ├── credentials/
@@ -393,6 +429,8 @@ aic-sentinel/
 │   ├── logs/
 │   │   ├── logEntries.js      # Raw log entry to display row, trace IDs, noise filter
 │   │   ├── signals.js         # Risk flags and AI agent / automation detection
+│   │   ├── recon.js           # One reconciliation: totals, failures, situations and objects
+│   │   ├── ciba.js            # One CIBA request across agent, tenant and customer
 │   │   └── trace.js           # One request, or a whole journey, as a timeline with a summary
 │   ├── security/
 │   │   ├── localOrigin.js     # Loopback and Origin checks, CSP header
@@ -401,10 +439,12 @@ aic-sentinel/
 │   │   └── tailManager.js     # Per client WebSocket polling
 │   ├── routes/
 │   │   ├── connection.js      # /api/tenants: list, save, test, delete
-│   │   └── logs.js            # /api/config, sources, categories, logs/search, logs/trace, logs/journey
+│   │   └── logs.js            # /api/config, sources, categories, logs/search, logs/trace, logs/journey, logs/recon(s), logs/ciba
 │   └── data/
 │       ├── agents.json        # Known AI agent and automation user agents
-│       ├── categories.json    # 14 noise filter categories
+│       ├── authentication.json # Which journey nodes check a credential
+│       ├── reconciliation.json # What each recon situation and action means
+│       ├── categories.json    # 15 noise filter categories
 │       └── sources.json       # Log source metadata
 ├── tests/
 │   ├── unit/                  # Offline unit tests (npm run test:unit)
@@ -419,6 +459,8 @@ aic-sentinel/
         └── utils/
             ├── layout.js      # Panel sizing, risk rail, logger shortening, row batches
             ├── incidents.js   # Groups flagged rows into incidents
+            ├── names.js       # Learns names for IDs
+            ├── secrets.js     # Finds and masks secrets (also used by the server)
             ├── formatter.js   # Log formatting and JSON highlighting
             └── timeUtils.js   # Date and time helpers
 ```
@@ -438,6 +480,9 @@ aic-sentinel/
 | `POST /api/logs/search` | Historical search for a tenant by ID |
 | `POST /api/logs/trace` | Every stored event of one request, as a timeline with a summary |
 | `POST /api/logs/journey` | Every request of one journey, by tracking ID, as one timeline with its steps |
+| `POST /api/logs/recons` | The recons run in a time window, one line each |
+| `POST /api/logs/recon` | One recon by ID: totals, failures, situations and objects |
+| `POST /api/logs/ciba` | One CIBA request by tracking ID, as one timeline |
 | `GET /api/config`, `/api/sources`, `/api/categories` | Defaults and static metadata |
 | `ws://127.0.0.1:PORT/ws/tail` | Live tailing. The client sends a `connect` message with a tenant ID. |
 

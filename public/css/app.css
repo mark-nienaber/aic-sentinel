@@ -424,3 +424,24 @@ input[type="datetime-local"] { min-width: 0; }
 .step-pause { padding: 5px 0 5px 2.25rem; border-top: 1px dashed var(--rule); font-size: 11px; color: rgb(var(--s-400)); }
 .request-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 14px; background: rgb(var(--s-900)); border-bottom: 1px solid var(--rule); font-size: 11px; font-weight: 500; color: rgb(var(--s-300)); }
 .request-heading .font-mono { font-weight: 400; }
+
+/* ── Recon view ──────────────────────────────────────────────────────── */
+.recon-problem { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+.recon-group { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: 10px; width: 100%; padding: 7px 8px 7px 0; border-top: 1px solid var(--rule-soft); font-size: 12px; text-align: left; }
+.recon-group:hover, .recon-object:hover, .recon-run:hover { background: rgb(var(--s-700) / 0.5); }
+.recon-group.is-on { background: var(--selected); }
+.recon-count { font-size: 15px; font-weight: 500; text-align: right; color: rgb(var(--ink)); }
+.recon-object { display: block; width: 100%; padding: 7px 14px 7px 15px; border-top: 1px solid var(--rule-soft); font-size: 12px; text-align: left; }
+.recon-object.is-error { box-shadow: inset 3px 0 0 var(--high-fg); }
+.recon-run { display: block; width: 100%; padding: 10px 4px; border-top: 1px solid var(--rule); font-size: 12px; text-align: left; }
+.recon-phase { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) 7.5rem; align-items: center; gap: 10px; padding: 2px 0; }
+.recon-phase .time-track { margin: 0; }
+.name-button { display: block; max-width: 100%; text-align: left; overflow-wrap: anywhere; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+
+/* ── CIBA timeline: who did each step ────────────────────────────────── */
+.lane-body { display: grid; grid-template-columns: 4.5rem 4.75rem minmax(0, 1fr) auto; align-items: baseline; gap: 8px; }
+.lane { padding-left: 8px; box-shadow: inset 3px 0 0 var(--lane); }
+.lane-agent { --lane: var(--ai); }
+.lane-tenant { --lane: var(--am); }
+.lane-customer { --lane: var(--idm); }
+.lane-name { font-weight: 500; color: var(--lane); }

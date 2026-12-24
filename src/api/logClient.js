@@ -1,6 +1,7 @@
 const https = require('https');
 const { URL } = require('url');
 const { traceIdOf } = require('../logs/logEntries');
+const { userAgent } = require('./clientIdentity');
 
 const MAX_RESPONSE_SIZE = 10 * 1024 * 1024; // 10 MB
 const REQUEST_TIMEOUT_MS = 30000;
@@ -8,7 +9,6 @@ const DEFAULT_RETRY_AFTER_SECONDS = 60; // the documented rate-limit window
 const MAX_QUERY_WINDOW_MS = 24 * 60 * 60 * 1000; // AIC: beginTime must be within 24h of endTime
 // Long enough that a "contains" search is specific; nothing that could end the quoted filter string.
 const TRACE_ID_PATTERN = /^[^"\\\u0000-\u001f]{8,200}$/;
-const USER_AGENT = 'aic-sentinel';
 
 /**
  * The one way a LogClient call fails.
@@ -93,6 +93,12 @@ function trackingFilter(trackingId) {
   return `/payload/trackingIds eq "${trackingId}"`;
 }
 
+/** Filter matching every entry of one IDM reconciliation. */
+function reconFilter(reconId) {
+  assertFilterId(reconId, 'Recon ID');
+  return `/payload/reconId eq "${reconId}"`;
+}
+
 /** Filter matching every entry of any of several requests. */
 function anyTransactionFilter(transactionIds) {
   const ids = [...new Set(transactionIds.map(traceIdOf))];
@@ -166,7 +172,7 @@ class LogClient {
         path: url.pathname + url.search,
         method: 'GET',
         // The tenant audits log requests too; naming ourselves lets the viewer hide its own.
-        headers: { 'x-api-key': this.apiKey, 'x-api-secret': this.apiSecret, 'user-agent': USER_AGENT },
+        headers: { 'x-api-key': this.apiKey, 'x-api-secret': this.apiSecret, 'user-agent': userAgent() },
         agent: this._agent,
         lookup: this.lookup
       }, (res) => {
@@ -248,13 +254,14 @@ class LogClient {
    * `transactionId` finds every entry of that request across the given sources,
    * with or without its "/N" event index. Rejects with LogApiError.
    */
-  async query({ source, beginTime, endTime, transactionId, transactionIds, trackingId, queryFilter, cookie }) {
+  async query({ source, beginTime, endTime, transactionId, transactionIds, trackingId, reconId, queryFilter, cookie }) {
     assertQueryWindow(beginTime, endTime);
     let filter = queryFilter || '';
     const narrow = (clause) => { filter = filter ? `(${filter}) and (${clause})` : clause; };
     if (transactionId) narrow(transactionFilter(transactionId));
     if (Array.isArray(transactionIds) && transactionIds.length > 0) narrow(anyTransactionFilter(transactionIds));
     if (trackingId) narrow(trackingFilter(trackingId));
+    if (reconId) narrow(reconFilter(reconId));
 
     const params = new URLSearchParams();
     params.set('source', source);
@@ -281,4 +288,3 @@ class LogClient {
 
 module.exports = LogClient;
 module.exports.LogApiError = LogApiError;
-module.exports.USER_AGENT = USER_AGENT;

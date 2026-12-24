@@ -139,6 +139,10 @@
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           <span>History</span>
         </button>
+        <button @click="toggleRecons()" :class="showRecons ? 'is-on' : ''" class="icon-button" title="IDM reconciliations">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+          <span>Recons</span>
+        </button>
         <button @click="showExport = true" class="icon-button" title="Export logs">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
           <span>Export</span>
@@ -305,7 +309,7 @@
           <button class="incident" :class="incidentFilter === incident.key ? 'is-on' : ''" @click="toggleIncident(incident)"
             :aria-pressed="incidentFilter === incident.key ? 'true' : 'false'" :title="incident.reason + '. Select to show only these entries.'">
             <span class="mark" :class="'mark-' + incident.severity" x-text="riskName(incident.riskId)"></span>
-            <span class="incident-subject" x-text="incident.subject || 'unknown'"></span>
+            <span class="incident-subject" x-text="named(incident.subject) || 'unknown'"></span>
             <span class="incident-meta"><span class="tabular" x-text="incident.count"></span> <span x-text="incident.count === 1 ? 'entry' : 'entries'"></span>, <span class="tabular" x-text="incidentWhen(incident)"></span></span>
           </button>
         </template>
@@ -345,7 +349,7 @@
                   </button>
                 </span>
                 <span class="log-message">
-                  <span class="log-text" x-text="log.message"></span>
+                  <span class="log-text" x-text="named(log.message)"></span>
                   <span class="log-marks" x-show="(log.risks && log.risks.length > 0) || log.actor">
                     <span x-show="log.risks && log.risks.length > 0" class="mark" :class="'mark-' + riskSeverity(log)" :title="riskTitle(log)" x-text="riskLabel(log)"></span>
                     <span x-show="log.actor" class="mark" :class="log.actor && log.actor.kind === 'ai-agent' ? 'mark-ai' : 'mark-auto'" :title="actorTitle(log.actor)" x-text="actorLabel(log.actor)"></span>
@@ -431,11 +435,11 @@
           <div class="flex flex-col h-full min-h-0">
             <div class="px-4 py-3 border-b border-slate-700 flex items-start justify-between gap-3 shrink-0">
               <div class="min-w-0">
-                <h2 class="text-sm font-semibold text-ink" x-text="trace.scope === 'journey' ? 'Journey' : 'Request trace'"></h2>
+                <h2 class="text-sm font-semibold text-ink" x-text="traceTitle"></h2>
                 <div class="font-mono text-xs text-accent break-all select-text mt-0.5" x-text="trace.traceId"></div>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <button @click="copyText(trace.traceId)" class="icon-button" :title="trace.scope === 'journey' ? 'Copy the tracking ID of this journey' : 'Copy the request ID'">Copy ID</button>
+                <button @click="copyText(trace.traceId)" class="icon-button" :title="'Copy the ' + traceIdName">Copy ID</button>
                 <button x-show="canSplit" @click="traceMaximised = !traceMaximised" class="icon-button"
                   :title="traceMaximised ? 'Show the log list beside the trace' : 'Use the full width for the trace'"
                   :aria-label="traceMaximised ? 'Show the log list beside the trace' : 'Use the full width for the trace'">
@@ -449,23 +453,155 @@
             </div>
 
             <div class="px-4 py-1.5 border-b border-slate-700 text-xs shrink-0" role="status" aria-live="polite">
-              <span x-show="traceLoading" class="text-slate-400">Showing what is loaded. Fetching the full trace from the tenant…</span>
-              <span x-show="!traceLoading && traceError" class="text-error" x-text="'Could not fetch the full trace: ' + traceError + '. Showing only what is loaded.'"></span>
-              <span x-show="!traceLoading && !traceError && trace.complete && trace.scope !== 'journey'" class="text-ok">Full trace from the tenant, across AM and IDM.</span>
-              <span x-show="!traceLoading && !traceError && trace.complete && trace.scope === 'journey'" class="text-ok"
-                x-text="'Whole journey from the tenant: ' + (trace.requests || []).length + ((trace.requests || []).length === 1 ? ' request.' : ' requests.')"></span>
+              <span x-show="traceLoading" class="text-slate-400">Asking the tenant for all of it…</span>
+              <span x-show="!traceLoading && traceError" class="text-error" x-text="'Could not fetch it from the tenant: ' + traceError + (trace.events.length > 0 ? '. Showing only what is loaded.' : '')"></span>
+              <span x-show="!traceLoading && !traceError && trace.complete" class="text-ok" x-text="traceStatus"></span>
               <span x-show="!traceLoading && !traceError && !trace.complete" class="text-warn">The tenant has not stored all of this request yet. Showing what is loaded.</span>
               <span x-show="trace.truncated" class="text-warn"> Very large trace: only the first pages are shown.</span>
             </div>
 
             <div class="flex-1 min-h-0 overflow-y-auto">
               <!-- A login is several requests. Offer the whole journey, or the way back. -->
-              <div x-show="trace.scope === 'journey' || (trace.summary && trace.summary.journeyTrackingId)" class="px-4 py-2 border-b border-slate-700 text-xs text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <div x-show="(trace.scope === 'recon' || trace.scope === 'ciba') && trace.origin" class="px-4 py-2 border-b border-slate-700">
+                <button @click="showRequestOnly()" class="control">Show only the request I opened</button>
+              </div>
+              <div x-show="trace.scope === 'request' && trace.summary && (trace.summary.reconId || (trace.summary.isCiba && trace.summary.journeyTrackingId))" class="px-4 py-2 border-b border-slate-700 text-xs text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span x-text="trace.summary && trace.summary.reconId ? 'This request ran a recon.' : 'This request is part of a CIBA approval.'"></span>
+                <button x-show="trace.summary && trace.summary.reconId" @click="openRecon(trace.summary.reconId, trace.origin)" class="control">Show the whole recon</button>
+                <button x-show="trace.summary && trace.summary.isCiba" @click="openCiba()" class="control">Show the whole CIBA request</button>
+              </div>
+              <div x-show="trace.scope === 'journey' || (trace.scope === 'request' && trace.summary && !trace.summary.isCiba && trace.summary.journeyTrackingId)" class="px-4 py-2 border-b border-slate-700 text-xs text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <span x-show="trace.scope !== 'journey'">This request is one screen of a journey. A journey runs as one request for each screen.</span>
                 <button x-show="trace.scope !== 'journey'" @click="showJourney()" :disabled="traceLoading" class="control">Show the whole journey</button>
                 <span x-show="trace.scope === 'journey'">Every request of this journey, joined into one timeline.</span>
                 <button x-show="trace.scope === 'journey'" @click="showRequestOnly()" class="control">Show only the request I opened</button>
               </div>
+
+              <!-- RECON: what it found, changed and failed on -->
+              <template x-if="trace.recon && trace.recon.run.mapping">
+                <div>
+                  <div class="px-4 py-3 border-b border-slate-700 space-y-3">
+                    <div class="flex flex-wrap items-center gap-2 text-sm">
+                      <span class="mark" :class="reconState(trace.recon.run).mark" x-text="reconState(trace.recon.run).text"></span>
+                      <span class="font-mono text-xs text-ink break-all" x-text="trace.recon.run.mapping"></span>
+                    </div>
+                    <p x-show="!trace.recon.run.finished" class="notice-warn text-xs rounded-md px-3 py-2">No summary has been logged. The recon is still running, was stopped, or finished outside this period.</p>
+                    <p x-show="trace.recon.run.problem" class="notice-error text-xs rounded-md px-3 py-2 break-words" x-text="trace.recon.run.problem"></p>
+                    <dl class="fields">
+                      <div><dt>Compared</dt><dd x-text="trace.recon.run.processed ?? trace.recon.objects.length"></dd></div>
+                      <div><dt>Failed</dt><dd :class="trace.recon.problems.length > 0 ? 'text-error' : ''" x-text="trace.recon.run.failed ?? trace.recon.objects.filter(object => object.failed).length"></dd></div>
+                      <div><dt>Changes</dt><dd x-text="reconChanges(trace.recon.run) || '-'"></dd></div>
+                      <div><dt>Duration</dt><dd x-text="trace.recon.run.durationMs === null ? '-' : formatDuration(trace.recon.run.durationMs)"></dd></div>
+                      <div><dt>Started</dt><dd x-text="formatDateTime(trace.recon.run.startedAt)"></dd></div>
+                      <div><dt>By</dt><dd><button class="name-button" @click="giveName(trace.recon.run.startedBy)" :title="trace.recon.run.startedBy + '. Select to name this ID.'" x-text="named(trace.recon.run.startedBy) || '-'"></button></dd></div>
+                    </dl>
+                  </div>
+
+                  <div x-show="trace.recon.problems.length > 0" class="px-4 py-3 border-b border-slate-700">
+                    <h3 class="text-xs font-medium text-slate-400 mb-2">Why objects failed</h3>
+                    <template x-for="problem in trace.recon.problems" :key="problem.reason">
+                      <div class="recon-problem">
+                        <span class="mark mark-high tabular" x-text="problem.count + (problem.count === 1 ? ' object' : ' objects')"></span>
+                        <div class="min-w-0">
+                          <div class="text-ink break-words select-text" x-text="named(problem.reason)"></div>
+                          <div class="text-slate-400 break-words mt-0.5" x-text="'For example ' + problem.objects.map(name => named(name)).join(', ')"></div>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+
+                  <div class="px-4 py-3 border-b border-slate-700">
+                    <h3 class="text-xs font-medium text-slate-400 mb-2">What it found. Choose a line to list its objects.</h3>
+                    <template x-for="group in trace.recon.groups" :key="group.key">
+                      <button class="recon-group" :class="reconGroup === group.key ? 'is-on' : ''" :aria-pressed="reconGroup === group.key ? 'true' : 'false'"
+                        @click="reconGroup = reconGroup === group.key ? '' : group.key; reconLimit = 50">
+                        <span class="recon-count tabular" x-text="group.count"></span>
+                        <span class="min-w-0">
+                          <span class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-medium text-ink" x-text="group.situation || 'No situation'"></span>
+                            <span class="mark" :class="group.failed ? 'mark-high' : (group.changed ? 'mark-ok' : 'mark-plain')" x-text="group.failed ? (group.action + ' failed') : (group.action || 'no action')"></span>
+                          </span>
+                          <span class="block text-slate-300 mt-0.5" x-text="group.meaning + (group.did ? ' IDM ' + group.did + '.' : '')"></span>
+                          <span x-show="group.check" class="block text-slate-400 mt-0.5" x-text="group.check"></span>
+                        </span>
+                      </button>
+                    </template>
+                  </div>
+
+                  <div class="border-b border-slate-700">
+                    <h3 class="text-xs font-medium text-slate-400 px-4 pt-3 pb-2" x-text="reconObjectsTitle"></h3>
+                    <template x-for="object in reconObjects.slice(0, reconLimit)" :key="object.index">
+                      <div>
+                        <button class="recon-object" :class="object.failed ? 'is-error' : ''" @click="object.expanded = !object.expanded" :aria-expanded="object.expanded ? 'true' : 'false'">
+                          <span class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-medium text-ink break-all" x-text="object.name || named(object.targetId || object.sourceId)"></span>
+                            <span class="mark" :class="object.failed ? 'mark-high' : (object.changed ? 'mark-ok' : 'mark-plain')" x-text="object.situation + ', ' + object.action + (object.failed ? ' failed' : '')"></span>
+                          </span>
+                          <span x-show="object.reason" class="block text-error break-words mt-1" x-text="named(object.reason)"></span>
+                        </button>
+                        <template x-if="object.expanded">
+                          <div class="detail text-xs space-y-2">
+                            <dl class="fields">
+                              <div><dt>Source</dt><dd class="is-code break-all" x-text="object.sourceId || 'none'"></dd></div>
+                              <div><dt>Target</dt><dd class="is-code break-all" x-text="object.targetId || 'none'"></dd></div>
+                            </dl>
+                            <div x-show="object.ambiguousTargetIds.length > 0"><span class="text-slate-400">Matched several targets:</span> <span class="font-mono break-all" x-text="object.ambiguousTargetIds.map(id => named(id)).join(', ')"></span></div>
+                            <div x-show="object.evidence.length > 0">
+                              <div class="text-slate-400 mb-1">Also logged about this object</div>
+                              <template x-for="(item, itemIndex) in object.evidence" :key="itemIndex">
+                                <div class="font-mono break-words"><span class="text-slate-400" x-text="formatTime(item.timestamp) + ' ' + shortSource(item.source)"></span> <span x-text="named(item.message)"></span></div>
+                              </template>
+                            </div>
+                            <pre class="payload is-capped" x-html="syntaxHighlight(maskSecrets(object.payload))"></pre>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+                    <button x-show="reconObjects.length > reconLimit" @click="reconLimit += 200" class="link-button px-4 py-2" x-text="'Show more of ' + reconObjects.length"></button>
+                  </div>
+
+                  <div x-show="trace.recon.serverErrors.length > 0" class="px-4 py-3 border-b border-slate-700 text-xs">
+                    <h3 class="font-medium text-slate-400 mb-2">Errors IDM logged while it ran. They may be unrelated.</h3>
+                    <template x-for="(item, itemIndex) in trace.recon.serverErrors.slice(0, 20)" :key="itemIndex">
+                      <div class="font-mono break-words mb-1"><span class="text-slate-400" x-text="formatTime(item.timestamp)"></span> <span x-text="item.message"></span></div>
+                    </template>
+                  </div>
+
+                  <div x-show="trace.recon.run.phases.length > 0" class="px-4 py-3 text-xs">
+                    <h3 class="font-medium text-slate-400 mb-2">Where the time went. Phases overlap, so they add up to more than the duration.</h3>
+                    <template x-for="phase in trace.recon.run.phases.slice(0, 8)" :key="phase.name">
+                      <div class="recon-phase">
+                        <span class="text-slate-200" x-text="phase.name"></span>
+                        <span class="time-track" aria-hidden="true"><span class="time-bar" :style="{ left: '0%', width: Math.max(1, 100 * phase.sum / trace.recon.run.phases[0].sum) + '%' }"></span></span>
+                        <span class="tabular text-slate-400" x-text="formatDuration(phase.sum) + (phase.count > 1 ? ' over ' + phase.count : '')"></span>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <!-- CIBA: agent, tenant and customer in one timeline -->
+              <template x-if="trace.ciba">
+                <div class="px-4 py-3 border-b border-slate-700 space-y-3">
+                  <div class="flex flex-wrap items-center gap-2 text-sm">
+                    <span class="mark" :class="cibaOutcome(trace.ciba).mark" x-text="cibaOutcome(trace.ciba).text"></span>
+                    <span class="text-ink break-all" x-text="(trace.ciba.client || 'An agent') + ' for ' + (named(trace.ciba.customer) || 'an unknown customer')"></span>
+                  </div>
+                  <ol class="steps">
+                    <template x-for="(step, stepIndex) in trace.ciba.steps" :key="stepIndex">
+                      <li class="step lane" :class="'lane-' + step.lane">
+                        <div class="lane-body">
+                          <span class="tabular font-mono text-slate-400" x-text="formatOffset(step.offsetMs)"></span>
+                          <span class="lane-name" x-text="laneName(step)"></span>
+                          <span class="step-name"><span x-text="step.title"></span> <span class="step-type" x-text="step.detail"></span></span>
+                          <span x-show="step.outcome" class="mark" :class="step.tone === 'bad' ? 'mark-high' : (step.tone === 'good' ? 'mark-ok' : 'mark-plain')" x-text="step.outcome"></span>
+                        </div>
+                      </li>
+                    </template>
+                  </ol>
+                  <p x-show="trace.ciba.steps.some(step => step.likely)" class="text-xs text-slate-400">The customer's own steps are matched by user and time. The log has nothing that ties them to this request.</p>
+                </div>
+              </template>
 
               <template x-if="trace.summary">
                 <div class="px-4 py-3 border-b border-slate-700 space-y-3">
@@ -473,7 +609,11 @@
                     <div><dt>Duration</dt><dd x-text="formatDuration(trace.summary.durationMs)"></dd></div>
                     <div x-show="trace.scope === 'journey'"><dt>Requests</dt><dd x-text="trace.requests ? trace.requests.length : ''"></dd></div>
                     <div><dt>Events</dt><dd><span x-text="trace.summary.eventCount"></span><span x-show="trace.summary.problems > 0" class="text-warn" x-text="', ' + trace.summary.problems + ' warnings or errors'"></span></dd></div>
-                    <div><dt>Who</dt><dd x-text="trace.summary.principals.join(', ') || '-'"></dd></div>
+                    <div><dt>Who</dt><dd>
+                      <template x-for="who in trace.summary.principals" :key="who">
+                        <button class="name-button" @click="giveName(who)" :title="who + '. Select to name this ID.'" x-text="named(who)"></button>
+                      </template>
+                      <span x-show="trace.summary.principals.length === 0">-</span></dd></div>
                     <div><dt>From</dt><dd class="is-code" x-text="trace.summary.clientAddresses.join(', ') || '-'"></dd></div>
                   </dl>
 
@@ -540,7 +680,7 @@
               </div>
               </template>
 
-              <div x-show="trace.events.length === 0 && !traceLoading" class="p-8 text-center text-slate-400 text-sm">No log entries found for this request.</div>
+              <div x-show="trace.events.length === 0 && !traceLoading && trace.scope !== 'recon'" class="p-8 text-center text-slate-400 text-sm">No log entries found for this request.</div>
               <template x-for="(event, index) in trace.events" :key="index">
                 <div>
                   <div x-show="requestHeading(event, index)" class="request-heading">
@@ -557,7 +697,7 @@
                       <span x-show="index === slowestTraceStep" class="text-warn">longest wait</span>
                       <span x-show="event.risks && event.risks.length > 0" class="mark" :class="'mark-' + riskSeverity(event)" :title="riskTitle(event)" x-text="riskLabel(event)"></span>
                     </div>
-                    <div class="trace-text mt-1" x-text="event.message"></div>
+                    <div class="trace-text mt-1" x-text="named(event.message)"></div>
                     <div class="time-track" aria-hidden="true">
                       <span class="time-bar" :class="index === slowestTraceStep ? 'is-slowest' : ''" :style="traceBarStyle(event)"></span>
                     </div>
@@ -831,6 +971,45 @@
       </template>
     </section>
   </div>
+  <!-- RECONS PANEL (slide-over) -->
+  <div x-show="showRecons" class="fixed top-0 right-0 h-full w-[34rem] max-w-full bg-slate-800 border-l border-slate-700 shadow-2xl z-50 overflow-y-auto" role="dialog" aria-label="Recons">
+    <div class="p-4 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-ink">Recons</h2>
+        <button @click="showRecons = false" class="icon-button" aria-label="Close recons">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <select x-model="reconsDay" @change="loadRecons()" class="control" aria-label="Period">
+          <option value="0">Last 24 hours</option>
+          <template x-for="day in 29" :key="day"><option :value="day" x-text="(day * 24) + ' to ' + ((day + 1) * 24) + ' hours ago'"></option></template>
+        </select>
+        <button @click="loadRecons()" :disabled="reconsLoading" class="control">Refresh</button>
+      </div>
+      <form @submit.prevent="openReconByID()" class="flex items-center gap-2">
+        <input type="text" x-model="reconIdToOpen" class="control flex-1 min-w-0 font-mono" placeholder="Recon ID in this period" aria-label="Recon ID">
+        <button class="control">Open</button>
+      </form>
+      <p x-show="reconsError" class="notice-error text-xs rounded-md px-3 py-2" x-text="reconsError"></p>
+      <p x-show="reconsLoading" class="text-xs text-slate-400" role="status">Asking the tenant for recons…</p>
+      <p x-show="!reconsLoading && !reconsError && recons.length === 0" class="text-xs text-slate-400">No recon was logged in this period.</p>
+      <p x-show="reconsTruncated" class="notice-warn text-xs rounded-md px-3 py-2">There are more recons than can be listed. Open one by its ID.</p>
+      <div>
+        <template x-for="run in recons" :key="run.reconId">
+          <button class="recon-run" @click="openReconRun(run)">
+            <span class="flex flex-wrap items-center gap-2">
+              <span class="mark" :class="reconState(run).mark" x-text="reconState(run).text"></span>
+              <span class="font-mono text-ink break-all" x-text="run.mapping"></span>
+            </span>
+            <span class="block text-slate-300 mt-1" x-text="[run.processed !== null ? run.processed + ' compared' : '', reconChanges(run), run.durationMs !== null ? 'took ' + formatDuration(run.durationMs) : ''].filter(Boolean).join(', ')"></span>
+            <span class="block text-slate-400 mt-0.5" x-text="formatDateTime(run.startedAt) + ' by ' + named(run.startedBy)"></span>
+          </button>
+        </template>
+      </div>
+    </div>
+  </div>
+
   <!-- EXPORT MODAL -->
   <div x-show="showExport" x-transition class="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
     <div @click.away="showExport = false" class="bg-slate-800 rounded-xl border border-slate-700 shadow-2xl p-6 w-96">
@@ -851,6 +1030,10 @@
             <option value="all">All Logs</option>
           </select>
         </div>
+        <label class="flex items-start gap-2 text-xs text-slate-300">
+          <input type="checkbox" x-model="exportMasked" class="mt-0.5">
+          <span>Mask passwords, hashes, tokens, keys and social security numbers. Check the file before you share it: other personal data stays.</span>
+        </label>
         <p class="text-[11px] text-slate-400">
           <span x-text="(exportScope === 'filtered' ? filteredLogs.length : logs.length) + ' entries'"></span> will be exported
         </p>
@@ -867,6 +1050,8 @@
   <script src="/js/utils/timeUtils.js"></script>
   <script src="/js/utils/layout.js"></script>
   <script src="/js/utils/incidents.js"></script>
+  <script src="/js/utils/secrets.js"></script>
+  <script src="/js/utils/names.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>
