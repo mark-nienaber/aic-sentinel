@@ -1,6 +1,6 @@
 {
   "name": "aic-sentinel",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Local log viewer for PingOne Advanced Identity Cloud: follow requests, journeys, recons and users across AM and IDM",
   "main": "server.js",
   "scripts": {

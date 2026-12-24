@@ -1,6 +1,6 @@
 # AIC Sentinel
 
-**Version:** 2.0.0
+**Version:** 2.0.1
 **Author:** Mark Nienaber
 
 A log viewer for PingOne Advanced Identity Cloud (AIC) that runs on your own machine. It shows AM and IDM logs in one list, live or from the last 30 days, and helps you work out what happened to a request, a login, a recon or a user.
