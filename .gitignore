@@ -9,3 +9,4 @@ Thumbs.db
 *.swp
 *.swo
 *.log
+.playwright-mcp/

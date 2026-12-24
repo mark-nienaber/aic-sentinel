@@ -7,7 +7,7 @@
  *   npm start                 (in another terminal, with a saved connection)
  *   npm run test:e2e
  *
- * SENTINEL_URL     where the app runs (default http://127.0.0.1:3000)
+ * SENTINEL_URL     where the app runs (default http://127.0.0.1:3333)
  * SENTINEL_TENANT  name, URL or ID of the saved connection, if there are several
  *
  * Uses about 15 of the tenant's 60 log requests a minute, for about a minute.
@@ -16,7 +16,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 
-const BASE = (process.env.SENTINEL_URL || `http://127.0.0.1:${process.env.PORT || 3000}`).replace(/\/$/, '');
+const BASE = (process.env.SENTINEL_URL || `http://127.0.0.1:${process.env.PORT || 3333}`).replace(/\/$/, '');
 // The tenant audits every log request, so with the environment source on the
 // checks below always have some activity of their own to look at.
 const SOURCES = ['am-everything', 'idm-everything', 'environment-access'];
