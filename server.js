@@ -1,67 +1,23 @@
 require('dotenv').config();
-const express = require('express');
-const http = require('http');
-const { WebSocketServer } = require('ws');
-const path = require('path');
 
-const connectionRoutes = require('./src/routes/connection');
-const logRoutes = require('./src/routes/logs');
-const TailManager = require('./src/ws/tailManager');
+const { createSentinelServer, LOCAL_HOST } = require('./src/app');
 const CredentialStore = require('./src/credentials/credentialStore');
-const TenantRegistry = require('./src/tenants/tenantRegistry');
 const SavedTenants = require('./src/tenants/savedTenants');
-const {
-  LOCAL_HOST,
-  isAllowedOrigin,
-  isLoopbackRemoteAddress,
-  requireLocalOrigin,
-  buildContentSecurityPolicy
-} = require('./src/security/localOrigin');
-
-const app = express();
-const server = http.createServer(app);
-const wss = new WebSocketServer({ noServer: true });
-const savedTenants = new SavedTenants({
-  tenantRegistry: new TenantRegistry(),
-  credentialStore: new CredentialStore()
-});
-
-app.use(express.json());
-app.use((req, res, next) => {
-  res.setHeader('Content-Security-Policy', buildContentSecurityPolicy(req.socket.localPort || PORT));
-  next();
-});
-app.use(express.static(path.join(__dirname, 'public')));
-
-app.use('/api', requireLocalOrigin, connectionRoutes.createRouter({ savedTenants }));
-app.use('/api', requireLocalOrigin, logRoutes.createRouter({ savedTenants }));
-
-wss.on('connection', (ws) => {
-  new TailManager(ws, { openClient: (tenantId) => savedTenants.openClient(tenantId) });
-});
-
-server.on('upgrade', (req, socket, head) => {
-  const port = server.address()?.port;
-  let requestPath;
-  try {
-    requestPath = new URL(req.url, `http://${LOCAL_HOST}`).pathname;
-  } catch {
-    socket.destroy();
-    return;
-  }
-
-  if (requestPath !== '/ws/tail' ||
-      !isLoopbackRemoteAddress(req.socket.remoteAddress) || !isAllowedOrigin(req.headers.origin, port)) {
-    socket.destroy();
-    return;
-  }
-
-  wss.handleUpgrade(req, socket, head, (ws) => {
-    wss.emit('connection', ws, req);
-  });
-});
+const TenantRegistry = require('./src/tenants/tenantRegistry');
 
 const PORT = process.env.PORT || 3000;
+
+const server = createSentinelServer({
+  savedTenants: new SavedTenants({
+    tenantRegistry: new TenantRegistry(),
+    credentialStore: new CredentialStore()
+  }),
+  signals: {
+    // OAuth client IDs that are known to be AI agents, comma separated.
+    agentClientIds: (process.env.AI_AGENT_CLIENT_IDS || '').split(',').map((id) => id.trim()).filter(Boolean)
+  }
+});
+
 server.listen(PORT, LOCAL_HOST, () => {
   console.log(`AIC Sentinel local-only service running at http://${LOCAL_HOST}:${PORT}`);
 });

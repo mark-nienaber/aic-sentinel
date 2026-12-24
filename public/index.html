@@ -209,6 +209,34 @@
         <option value="DEBUG">DEBUG</option>
       </select>
 
+      <!-- Risk filter -->
+      <select x-model="riskFilter" aria-label="Filter by risk"
+        :class="riskFilter !== 'ALL' ? 'ring-2 ring-ping-orange' : ''"
+        class="bg-slate-700 border-0 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 focus:ring-2 focus:ring-ping-orange cursor-pointer">
+        <option value="ALL">All Risk</option>
+        <option value="ANY">Any risk</option>
+        <option value="HIGH">High risk only</option>
+      </select>
+
+      <!-- Actor filter -->
+      <select x-model="actorFilter" aria-label="Filter by actor"
+        :class="actorFilter !== 'ALL' ? 'ring-2 ring-ping-orange' : ''"
+        class="bg-slate-700 border-0 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 focus:ring-2 focus:ring-ping-orange cursor-pointer">
+        <option value="ALL">All Actors</option>
+        <option value="AI">AI agents</option>
+        <option value="AUTOMATION">Automation</option>
+        <option value="ANY">AI agents and automation</option>
+      </select>
+
+      <!-- Session filter (set from the trace view) -->
+      <div x-show="trackingIdFilter" class="flex items-center gap-1.5 bg-slate-700 ring-2 ring-ping-orange rounded-lg pl-3 pr-1.5 py-1.5 text-xs text-white">
+        <span class="text-slate-300">Session</span>
+        <span class="font-mono" x-text="trackingIdFilter.substring(0, 10) + '...'" :title="trackingIdFilter"></span>
+        <button @click="trackingIdFilter = ''" class="text-slate-400 hover:text-white" title="Clear session filter" aria-label="Clear session filter">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
       <!-- Text search -->
       <div class="relative flex-1 min-w-[200px] max-w-md">
         <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
@@ -382,7 +410,19 @@
                 </span>
                 <span x-show="!log.transactionId" class="text-slate-500">-</span>
               </span>
-              <span class="flex-1 text-slate-200 truncate" x-text="log.message"></span>
+              <span class="flex-1 min-w-0 flex items-center gap-1.5">
+                <span x-show="log.risks && log.risks.length > 0" :title="riskTitle(log)"
+                  :class="{
+                    'bg-red-600 text-white': riskSeverity(log) === 'high',
+                    'bg-amber-500 text-slate-900': riskSeverity(log) === 'medium',
+                    'bg-slate-600 text-slate-100': riskSeverity(log) === 'low'
+                  }"
+                  class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold font-sans whitespace-nowrap" x-text="riskLabel(log)"></span>
+                <span x-show="log.actor" :title="actorTitle(log.actor)"
+                  :class="log.actor && log.actor.kind === 'ai-agent' ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-200 ring-1 ring-slate-500'"
+                  class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium font-sans whitespace-nowrap" x-text="actorLabel(log.actor)"></span>
+                <span class="text-slate-200 truncate" x-text="log.message"></span>
+              </span>
             </div>
             <!-- Expanded payload -->
             <div x-show="log.expanded" x-transition class="bg-slate-950 border-b border-slate-700 px-4 py-3">
@@ -392,6 +432,22 @@
                   <button x-show="log.logger && !isLoggerMuted(log.logger)" @click.stop="muteLogger(log.logger)"
                     class="text-[10px] text-red-400 hover:text-red-300 transition-colors">Mute Logger</button>
                   <button @click.stop="copyPayload(log)" class="text-[10px] text-slate-400 hover:text-white transition-colors">Copy JSON</button>
+                </div>
+              </div>
+              <div x-show="(log.risks && log.risks.length > 0) || log.actor" class="mb-3 space-y-1 font-sans">
+                <template x-for="risk in (log.risks || [])" :key="risk.id">
+                  <div class="flex items-start gap-2 text-[11px]">
+                    <span :class="{
+                        'bg-red-600 text-white': risk.severity === 'high',
+                        'bg-amber-500 text-slate-900': risk.severity === 'medium',
+                        'bg-slate-600 text-slate-100': risk.severity === 'low'
+                      }" class="shrink-0 w-14 text-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase" x-text="risk.severity"></span>
+                    <span class="text-slate-200" x-text="risk.reason"></span>
+                  </div>
+                </template>
+                <div x-show="log.actor" class="flex items-start gap-2 text-[11px]">
+                  <span class="shrink-0 w-14 text-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase bg-violet-600 text-white">Actor</span>
+                  <span class="text-slate-200"><span x-text="actorLabel(log.actor)"></span> <span class="text-slate-400 break-all" x-text="'— ' + actorTitle(log.actor)"></span></span>
                 </div>
               </div>
               <pre class="text-[11px] text-slate-300 whitespace-pre-wrap break-all max-h-96 overflow-y-auto" x-html="syntaxHighlight(log.payload)"></pre>
@@ -429,6 +485,14 @@
           <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
           Historical
         </span>
+        <button x-show="riskyLogCount > 0" @click="riskFilter = riskFilter === 'ANY' ? 'ALL' : 'ANY'" :aria-pressed="riskFilter === 'ANY' ? 'true' : 'false'" class="flex items-center gap-1 text-red-300 hover:text-white" title="Show only rows with a risk">
+          <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+          <span x-text="riskyLogCount + ' flagged'"></span>
+        </button>
+        <button x-show="agentLogCount > 0" @click="actorFilter = actorFilter === 'AI' ? 'ALL' : 'AI'" :aria-pressed="actorFilter === 'AI' ? 'true' : 'false'" class="flex items-center gap-1 text-violet-300 hover:text-white" title="Show only rows from AI agents">
+          <span class="w-1.5 h-1.5 rounded-full bg-violet-500"></span>
+          <span x-text="agentLogCount + ' from AI agents'"></span>
+        </button>
         <span x-show="paused" class="flex items-center gap-1 text-yellow-400">
           <span class="w-1.5 h-1.5 rounded-full bg-yellow-500"></span>
           Paused
@@ -614,6 +678,161 @@
         </button>
       </div>
     </div>
+  </div>
+
+  <!-- TRACE VIEW (slide-over): one request end to end -->
+  <div x-show="showTrace" x-transition.opacity class="fixed inset-0 z-40 flex justify-end">
+    <div class="absolute inset-0 bg-black/60" @click="closeTrace()"></div>
+    <aside class="relative w-full max-w-4xl h-full bg-slate-900 border-l border-slate-700 shadow-2xl flex flex-col" role="dialog" aria-modal="true" aria-label="Request trace">
+      <template x-if="trace">
+        <div class="flex flex-col h-full min-h-0">
+          <!-- Header -->
+          <div class="px-5 py-3 border-b border-slate-700 flex items-start justify-between gap-4 shrink-0">
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold text-white">Request trace</h2>
+              <div class="flex items-center gap-2 mt-0.5">
+                <span class="font-mono text-xs text-slate-300 truncate" x-text="trace.traceId"></span>
+                <button @click="copyText(trace.traceId)" class="text-[10px] text-slate-400 hover:text-white shrink-0">Copy ID</button>
+              </div>
+            </div>
+            <button x-ref="traceClose" @click="closeTrace()" class="p-1.5 rounded text-slate-300 hover:text-white hover:bg-slate-700 focus:ring-2 focus:ring-ping-orange shrink-0" title="Close (Esc)" aria-label="Close trace">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <!-- Status line -->
+          <div class="px-5 py-1.5 border-b border-slate-800 text-[11px] shrink-0" role="status" aria-live="polite">
+            <span x-show="traceLoading" class="text-slate-400 flex items-center gap-2">
+              <svg class="animate-spin h-3 w-3" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+              Showing what is on screen. Fetching the full trace from the tenant...
+            </span>
+            <span x-show="!traceLoading && traceError" class="text-red-300" x-text="'Could not fetch the full trace: ' + traceError + '. Showing only what is on screen.'"></span>
+            <span x-show="!traceLoading && !traceError && trace.complete" class="text-emerald-300">Full trace from the tenant, across AM and IDM.</span>
+            <span x-show="!traceLoading && !traceError && !trace.complete" class="text-amber-300">The tenant has not stored all of this request yet. Showing what is on screen.</span>
+            <span x-show="trace.truncated" class="text-amber-300 ml-2">Very large trace: only the first pages are shown.</span>
+          </div>
+
+          <!-- Summary -->
+          <template x-if="trace.summary">
+            <div class="px-5 py-3 border-b border-slate-700 shrink-0 space-y-3">
+              <div class="grid grid-cols-4 gap-3 text-xs">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Duration</div>
+                  <div class="text-white font-semibold" x-text="formatDuration(trace.summary.durationMs)"></div>
+                </div>
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Events</div>
+                  <div class="text-white font-semibold"><span x-text="trace.summary.eventCount"></span>
+                    <span x-show="trace.summary.problems > 0" class="text-yellow-400 font-normal" x-text="'(' + trace.summary.problems + ' warnings or errors)'"></span></div>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Who</div>
+                  <div class="text-white truncate" x-text="trace.summary.principals.join(', ') || '-'" :title="trace.summary.principals.join(', ')"></div>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">From</div>
+                  <div class="text-white font-mono truncate" x-text="trace.summary.clientAddresses.join(', ') || '-'"></div>
+                </div>
+              </div>
+
+              <div x-show="trace.summary.request" class="text-xs font-mono flex items-center gap-2 min-w-0">
+                <span class="text-slate-400 shrink-0" x-text="trace.summary.request && trace.summary.request.method"></span>
+                <span class="text-slate-200 truncate" x-text="trace.summary.request && trace.summary.request.path" :title="trace.summary.request && trace.summary.request.path"></span>
+                <span x-show="trace.summary.request && trace.summary.request.status" class="shrink-0 text-white" x-text="trace.summary.request && ('-> ' + trace.summary.request.status)"></span>
+                <span x-show="trace.summary.request && trace.summary.request.elapsedMs !== null" class="shrink-0 text-slate-400" x-text="trace.summary.request && ('(' + formatDuration(trace.summary.request.elapsedMs) + ')')"></span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <template x-for="(journey, journeyIndex) in trace.summary.journeys" :key="journeyIndex">
+                  <span :class="journey.outcome === 'FAILED' ? 'bg-red-950 text-red-200 ring-1 ring-red-700' : 'bg-emerald-950 text-emerald-200 ring-1 ring-emerald-700'"
+                    class="rounded px-1.5 py-0.5" x-text="'Journey ' + (journey.tree || '?') + ': ' + journey.outcome"></span>
+                </template>
+                <span x-show="trace.summary.actor"
+                  :class="trace.summary.actor && trace.summary.actor.kind === 'ai-agent' ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-200 ring-1 ring-slate-500'"
+                  class="rounded px-1.5 py-0.5" x-text="actorLabel(trace.summary.actor)" :title="actorTitle(trace.summary.actor)"></span>
+                <template x-for="source in trace.summary.sources" :key="source.source">
+                  <span class="rounded px-1.5 py-0.5 bg-slate-800 text-slate-300" x-text="source.source + ' x' + source.count"></span>
+                </template>
+              </div>
+
+              <div x-show="trace.summary.risks.length > 0" class="space-y-1">
+                <template x-for="risk in trace.summary.risks" :key="risk.id">
+                  <div class="flex items-start gap-2 text-[11px]">
+                    <span :class="{
+                        'bg-red-600 text-white': risk.severity === 'high',
+                        'bg-amber-500 text-slate-900': risk.severity === 'medium',
+                        'bg-slate-600 text-slate-100': risk.severity === 'low'
+                      }" class="shrink-0 w-14 text-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase" x-text="risk.severity"></span>
+                    <span class="text-slate-200" x-text="risk.reason"></span>
+                  </div>
+                </template>
+              </div>
+
+              <div x-show="trace.summary.trackingIds.length > 0" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="text-slate-400" title="Tracking IDs alias the session and tokens used by this request">Session and tokens:</span>
+                <template x-for="trackingId in trace.summary.trackingIds" :key="trackingId">
+                  <button @click="followSession(trackingId)" class="font-mono rounded px-1.5 py-0.5 bg-slate-800 text-slate-200 hover:bg-ping-orange hover:text-white transition-colors"
+                    :title="'Show every loaded request that used ' + trackingId" x-text="trackingId.substring(0, 12) + (trackingId.length > 12 ? '...' : '')"></button>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <!-- Timeline -->
+          <div class="flex-1 min-h-0 overflow-y-auto font-mono text-xs">
+            <div class="sticky top-0 z-10 bg-slate-800 border-b border-slate-700 px-5 py-1.5 flex items-center gap-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+              <span class="w-16 text-right" title="Time since the first event of the request">Elapsed</span>
+              <span class="w-14 text-right" title="Time since the previous event">Step</span>
+              <span class="w-24">Source</span>
+              <span class="flex-1">Event</span>
+            </div>
+            <div x-show="trace.events.length === 0 && !traceLoading" class="p-8 text-center text-slate-500 font-sans text-sm">No log entries found for this request.</div>
+            <template x-for="(event, index) in trace.events" :key="index">
+              <div class="border-b border-slate-800">
+                <div @click="event.expanded = !event.expanded" @keydown.enter.prevent="event.expanded = !event.expanded" @keydown.space.prevent="event.expanded = !event.expanded"
+                  role="button" tabindex="0" :aria-expanded="event.expanded ? 'true' : 'false'"
+                  :class="{
+                    'border-l-2 border-red-500 bg-red-950/20': event.level === 'ERROR' || (event.risks && event.risks.length > 0 && event.risks[0].severity === 'high'),
+                    'border-l-2 border-yellow-500 bg-yellow-950/10': event.level === 'WARNING' || event.level === 'WARN',
+                    'border-l-2 border-transparent hover:bg-slate-800/50': event.level !== 'ERROR' && event.level !== 'WARNING' && event.level !== 'WARN'
+                  }"
+                  class="px-5 py-1.5 cursor-pointer">
+                  <div class="flex items-center gap-3">
+                    <span class="w-16 shrink-0 text-right text-ping-orange" x-text="formatOffset(event.offsetMs)"></span>
+                    <span class="w-14 shrink-0 text-right text-slate-400" x-text="index === 0 ? '' : formatDuration(event.stepMs)"></span>
+                    <span class="w-24 shrink-0">
+                      <span :class="event.source.startsWith('am-') ? 'bg-amber-700 text-amber-100' : 'bg-cyan-700 text-cyan-100'"
+                        class="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium uppercase" x-text="formatSource(event.source)"></span>
+                    </span>
+                    <span class="flex-1 min-w-0 flex items-center gap-1.5">
+                      <span x-show="event.risks && event.risks.length > 0" :title="riskTitle(event)"
+                        :class="{
+                          'bg-red-600 text-white': riskSeverity(event) === 'high',
+                          'bg-amber-500 text-slate-900': riskSeverity(event) === 'medium',
+                          'bg-slate-600 text-slate-100': riskSeverity(event) === 'low'
+                        }"
+                        class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold font-sans whitespace-nowrap" x-text="riskLabel(event)"></span>
+                      <span class="text-slate-200 truncate" x-text="event.message" :title="event.message"></span>
+                    </span>
+                  </div>
+                  <!-- Position of this event along the request -->
+                  <div class="relative h-1 mt-1.5 ml-[14.75rem] rounded bg-slate-800">
+                    <span class="absolute top-0 h-1 w-1.5 -ml-0.5 rounded bg-ping-orange" :style="traceMarkerStyle(event)"></span>
+                  </div>
+                </div>
+                <div x-show="event.expanded" class="bg-slate-950 px-5 py-3">
+                  <div class="flex items-center justify-between mb-2 font-sans">
+                    <span class="text-[10px] text-slate-400"><span x-text="formatDateTime(event.timestamp)"></span> · <span x-text="event.logger"></span> · <span x-text="event.transactionId"></span></span>
+                    <button @click.stop="copyPayload(event)" class="text-[10px] text-slate-400 hover:text-white transition-colors">Copy JSON</button>
+                  </div>
+                  <pre class="text-[11px] text-slate-300 whitespace-pre-wrap break-all max-h-96 overflow-y-auto" x-html="syntaxHighlight(event.payload)"></pre>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+    </aside>
   </div>
 
   <!-- EXPORT MODAL -->

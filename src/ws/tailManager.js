@@ -1,5 +1,6 @@
 const RateLimiter = require('../api/rateLimiter');
 const { normalizeLogEntry, createNoiseFilter } = require('../logs/logEntries');
+const { createSignalDetector } = require('../logs/signals');
 
 const OPEN = 1;
 const DEFAULT_SOURCES = ['am-everything', 'idm-everything'];
@@ -32,6 +33,7 @@ function sourceList(sources) {
  * Server -> browser messages:
  *   { type: 'connected', tenantId }
  *   { type: 'logs', logs, rateLimit, resultCount, pollStats }
+ *     (logs are display rows with `risks` and `actor`, see src/logs/signals.js)
  *   { type: 'error', error }
  *
  * `openClient(tenantId)` resolves a LogClient. The manager owns every client it
@@ -39,9 +41,11 @@ function sourceList(sources) {
  * when the socket closes.
  */
 class TailManager {
-  constructor(ws, { openClient, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  constructor(ws, { openClient, signals = {}, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     this.ws = ws;
     this._openClient = openClient;
+    this._signalOptions = signals;
+    this._signals = createSignalDetector(signals);
     this._setTimer = setTimer;
     this._clearTimer = clearTimer;
 
@@ -95,6 +99,7 @@ class TailManager {
         this._sources = sourceList(msg.sources);
         this._cookie = null;
         this._lastEntryKey = null;
+        this._signals = createSignalDetector(this._signalOptions);
         this._startPolling();
         break;
 
@@ -260,12 +265,19 @@ class TailManager {
     return repeated ? entries.slice(1) : entries;
   }
 
+  /**
+   * Display rows with risks and actor. Every entry feeds the signal detector,
+   * including noise, so that patterns across entries are seen whole; a noisy
+   * entry is then hidden unless it carries a risk.
+   */
   _rows(rawEntries) {
     const rows = [];
     for (const raw of rawEntries) {
-      if (this._isNoise(raw)) continue;
-      const row = normalizeLogEntry(raw);
-      if (row) rows.push(row);
+      const normalized = normalizeLogEntry(raw);
+      if (!normalized) continue;
+      const row = this._signals.annotate(normalized);
+      if (row.risks.length === 0 && this._isNoise(raw)) continue;
+      rows.push(row);
     }
     return rows;
   }

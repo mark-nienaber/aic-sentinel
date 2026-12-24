@@ -24,6 +24,13 @@ function cleanPrincipal(dn) {
   return match ? match[1] : dn;
 }
 
+/** Who an event is about or was performed by, as a bare username; '' when unknown. */
+function principalOf(payload) {
+  const principal = payload?.principal || payload?.userId || payload?.runAs;
+  const who = Array.isArray(principal) ? principal[0] : principal;
+  return who ? String(cleanPrincipal(who)) : '';
+}
+
 function journeyNode(info) {
   const parts = [];
   if (info.treeName) parts.push(info.treeName);
@@ -45,9 +52,8 @@ function summarize(payload) {
   if (payload.eventName) parts.push(payload.eventName);
   if (payload.result) parts.push(payload.result);
 
-  const principal = payload.principal || payload.userId || payload.runAs;
-  const who = Array.isArray(principal) ? principal[0] : principal;
-  if (who) parts.push(cleanPrincipal(who));
+  const who = principalOf(payload);
+  if (who) parts.push(who);
 
   if (payload.component) parts.push(payload.component);
   if (payload.realm && payload.realm !== '/') parts.push(payload.realm);
@@ -145,4 +151,4 @@ function createNoiseFilter(enabledCategoryIds, categories = shippedCategories) {
   };
 }
 
-module.exports = { normalizeLogEntry, createNoiseFilter, traceIdOf };
+module.exports = { normalizeLogEntry, createNoiseFilter, traceIdOf, principalOf };

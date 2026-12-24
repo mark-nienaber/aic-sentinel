@@ -356,3 +356,41 @@ test('an empty page is counted even though AIC reports resultCount as a string',
 
   assert.deepEqual(ws.ofType('logs').map((message) => message.pollStats.consecutiveEmpties), [1, 2]);
 });
+
+test('tailed rows carry risks and the actor, tracked across polls', async () => {
+  const failed = (n) => ({
+    timestamp: new Date(Date.parse('2026-12-24T10:00:00Z') + n * 1000).toISOString(),
+    source: 'am-authentication', type: 'application/json',
+    payload: { eventName: 'AM-TREE-LOGIN-COMPLETED', principal: ['jane.doe'], realm: '/alpha', result: 'FAILED', transactionId: `t-${n}/0` }
+  });
+  const client = fakeClient([page([failed(1), failed(2), failed(3)]), page([failed(4), failed(5)])]);
+  const { ws, timers } = await connected(client);
+
+  ws.receive({ type: 'start_tail' });
+  await tick();
+  timers.fire();
+  await tick();
+
+  const rows = ws.ofType('logs').flatMap((message) => message.logs);
+  assert.deepEqual(rows.map((row) => row.risks[0].id), ['failed-login', 'failed-login', 'failed-login', 'failed-login', 'brute-force']);
+  assert.equal(rows[0].actor, null);
+});
+
+test('a risky entry is shown even when its logger is filtered as noise', async () => {
+  const categories = require('../../src/data/categories.json').noiseCategories;
+  const category = categories.find((cat) => (cat.loggers || []).some((logger) => logger !== 'text/plain'));
+  const logger = category.loggers.find((name) => name !== 'text/plain');
+  const noisy = (payload) => ({ timestamp: '2026-12-24T10:00:00Z', type: 'application/json', payload: { logger, ...payload } });
+  const client = fakeClient([page([
+    noisy({ message: 'routine' }),
+    noisy({ eventName: 'AM-CONFIG-CHANGE', operation: 'MODIFY', objectId: 'ou=journeys' })
+  ])]);
+  const { ws } = await connected(client);
+
+  ws.receive({ type: 'start_tail', enabledNoiseCategories: [category.id] });
+  await tick();
+
+  const rows = ws.ofType('logs')[0].logs;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].risks[0].id, 'config-change');
+});

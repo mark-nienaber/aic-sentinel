@@ -7,11 +7,11 @@ const { TenantError } = require('../../src/tenants/savedTenants');
 
 // The routers only translate HTTP to SavedTenants, so they are tested against
 // a stand-in for it. SavedTenants' own behaviour is covered in savedTenants.test.js.
-async function call(savedTenants, method, path, body) {
+async function call(savedTenants, method, path, body, signals) {
   const app = express();
   app.use(express.json());
   app.use(connectionRoutes.createRouter({ savedTenants }));
-  app.use(logRoutes.createRouter({ savedTenants }));
+  app.use(logRoutes.createRouter({ savedTenants, signals }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   try {
@@ -155,4 +155,95 @@ test('history search tolerates a tenant that answers with an empty body', async 
   }, 'POST', '/logs/search', { tenantId: 'tenant-1', source: 'am-core' });
 
   assert.deepEqual(result, { status: 200, body: { result: [] } });
+});
+
+const configChange = {
+  timestamp: '2026-12-24T10:00:00.000Z', source: 'am-config', type: 'application/json',
+  payload: { eventName: 'AM-CONFIG-CHANGE', operation: 'MODIFY', objectId: 'ou=journeys', transactionId: 'abc-12345/1' }
+};
+const tokenRequest = {
+  timestamp: '2026-12-24T09:59:59.000Z', source: 'am-access', type: 'application/json',
+  payload: {
+    eventName: 'AM-ACCESS-ATTEMPT', transactionId: 'abc-12345/0',
+    http: { request: { method: 'POST', path: '/am/oauth2/access_token', headers: {} } },
+    request: { detail: { client_id: 'ops-agent', grant_type: 'client_credentials' } }
+  }
+};
+
+test('history search rows carry risks and the actor', async () => {
+  const result = await call({
+    openClient: async () => ({ query: async () => ({ data: { result: [tokenRequest, configChange] } }), destroy() {} })
+  }, 'POST', '/logs/search', { tenantId: 'tenant-1', source: 'am-everything' }, { agentClientIds: ['ops-agent'] });
+
+  const [first, second] = result.body.result;
+  assert.deepEqual([first.actor.kind, first.actor.confidence], ['ai-agent', 'declared']);
+  assert.deepEqual(first.risks, []);
+  assert.deepEqual(second.risks.map((risk) => risk.id), ['agent-privileged-action', 'config-change']);
+});
+
+test('tracing returns one request as a timeline with a summary, and releases the client', async () => {
+  let destroyed = false;
+  let query;
+  const result = await call({
+    openClient: async () => ({
+      query: async (params) => { query = params; return { data: { result: [configChange, tokenRequest], pagedResultsCookie: null } }; },
+      destroy() { destroyed = true; }
+    })
+  }, 'POST', '/logs/trace', { tenantId: 'tenant-1', transactionId: 'abc-12345/1', beginTime: '2026-12-24T09:00:00Z', endTime: '2026-12-24T11:00:00Z' });
+
+  assert.equal(result.status, 200);
+  assert.equal(result.body.traceId, 'abc-12345');
+  assert.equal(result.body.truncated, false);
+  assert.deepEqual(result.body.events.map((event) => event.offsetMs), [0, 1000]);
+  assert.equal(result.body.summary.eventCount, 2);
+  assert.equal(result.body.summary.durationMs, 1000);
+  assert.deepEqual(query, {
+    source: 'am-everything,idm-everything,environment-access', transactionId: 'abc-12345/1',
+    beginTime: '2026-12-24T09:00:00Z', endTime: '2026-12-24T11:00:00Z', cookie: undefined
+  });
+  assert.equal(destroyed, true);
+});
+
+test('tracing requires a tenant and a transaction ID and refuses browser credentials', async () => {
+  let opened = false;
+  const savedTenants = { openClient: async () => { opened = true; } };
+
+  for (const body of [
+    { transactionId: 'abc-12345' },
+    { tenantId: 'tenant-1' },
+    { tenantId: 'tenant-1', transactionId: '   ' },
+    { tenantId: 'tenant-1', transactionId: 'abc-12345', apiKey: 'x' }
+  ]) {
+    const result = await call(savedTenants, 'POST', '/logs/trace', body);
+    assert.equal(result.status, 400);
+    assert.ok(result.body.error);
+  }
+  assert.equal(opened, false);
+});
+
+test('a trace failure is reported with its message', async () => {
+  const result = await call({
+    openClient: async () => { throw new Error('No saved credentials for tenant'); }
+  }, 'POST', '/logs/trace', { tenantId: 'tenant-1', transactionId: 'abc-12345' });
+
+  assert.deepEqual(result, { status: 400, body: { error: 'No saved credentials for tenant' } });
+});
+
+test('history search finds patterns whatever order the tenant returns entries in', async () => {
+  const failed = (n) => ({
+    timestamp: new Date(Date.parse('2026-12-24T10:00:00Z') + n * 1000).toISOString(), source: 'am-authentication', type: 'application/json',
+    payload: { eventName: 'AM-TREE-LOGIN-COMPLETED', principal: ['jane.doe'], realm: '/alpha', result: 'FAILED', transactionId: `hist-${n}/0` }
+  });
+  const success = { ...failed(6), payload: { ...failed(6).payload, result: 'SUCCESSFUL' } };
+  const newestFirst = [success, failed(5), failed(4), failed(3), failed(2), failed(1)];
+
+  const result = await call({
+    openClient: async () => ({ query: async () => ({ data: { result: newestFirst } }), destroy() {} })
+  }, 'POST', '/logs/search', { tenantId: 'tenant-1', source: 'am-authentication' });
+
+  const rows = result.body.result;
+  assert.deepEqual(rows.map((row) => row.timestamp), newestFirst.map((entry) => entry.timestamp), 'rows come back in the tenant\'s order');
+  assert.deepEqual(rows[0].risks.map((risk) => risk.id), ['login-after-failures']);
+  assert.deepEqual(rows[1].risks.map((risk) => risk.id), ['brute-force', 'failed-login']);
+  assert.deepEqual(rows[5].risks.map((risk) => risk.id), ['failed-login']);
 });

@@ -19,7 +19,9 @@ What it does:
 - **Combined AM and IDM view**, interleaved with the newest entries at the top
 - **14 noise filter categories** to hide chatty loggers (Session, Config, REST, Health, LDAP and others), each with its own toggle
 - **Readable messages** that pull out the event name, principal, journey name, outcome, HTTP method and path, and similar fields so you do not have to expand every row
-- **Transaction tracing**: hover a transaction ID, click the Trace badge, and every log for that transaction is shown
+- **Transaction tracing**: hover a transaction ID, click the Trace badge, and the whole request opens as a timeline across AM and IDM, with its duration, who made it, where from, and how it ended
+- **Risk flags** on events worth a second look: brute force and password spray patterns, administrator logins, configuration, secret and promotion changes, password changes, and bursts of denied requests
+- **AI agent and automation detection**: requests made by AI agents, scripts, and service accounts are labelled, and a privileged action by an AI agent is escalated
 - **Historical search** by time range, with pagination and a banner that lets you return to live tailing
 - **Saved connections** for multiple tenants, with credentials kept in your operating system keychain
 - **Export** to JSON, plain text, or CSV
@@ -156,6 +158,8 @@ Every successful connection is saved automatically.
 | **Sources** | Choose which log sources to include (AM, IDM, or individual sub sources) |
 | **Level** | Show only ERROR, WARNING, INFO, or DEBUG entries |
 | **Search** | Free text search across messages, logger names, and full payloads |
+| **Risk** | Show only rows with a risk flag, or only high risk rows |
+| **Actor** | Show only rows from AI agents, from other automation, or both |
 | **Transaction ID** | Show a single transaction. Hover any transaction ID and click the Trace badge to fill this in. |
 | **Noise Filter** | 14 categories of noisy loggers grouped by severity (High, Medium, Low, IDM), each with a toggle. High, Medium, and IDM are on by default. Low is off. |
 
@@ -164,13 +168,56 @@ Every successful connection is saved automatically.
 A transaction ID ties together the log entries produced by one request, across AM and IDM. Advanced Identity Cloud numbers each event of a request (`<id>/0`, `<id>/1`, and so on), so Sentinel traces on the part they share rather than on one event's exact ID.
 
 1. Hover a transaction ID in the log list and it turns into an orange **Trace** badge
-2. Click the badge to filter everything to that request
-3. The Transaction ID input is highlighted while the filter is active, and the same ID is filled into the Historical Search panel so older events are one search away
-4. Click the **×** on the input to clear it
+2. Click the badge. The list is filtered to that request and the **Request trace** panel opens
+3. The panel first shows the events already on screen, then fetches the full trace from the tenant (AM, IDM, and environment logs, an hour either side of the event you clicked)
+4. Press **Esc** or click outside the panel to close it. Click the **×** on the Transaction ID input to clear the filter
+
+The trace panel shows:
+
+- **Summary**: total duration, number of events, who the request was for, the client address, the HTTP request and its status, and the outcome of any journey
+- **Timeline**: every event oldest first, with the time since the first event, the time since the previous event, and a marker showing where it falls in the request. Click an event for its full payload.
+- **Risks and actor** found within the request. Patterns that span several requests, such as brute force, are flagged in the log list rather than here.
+- **Session and tokens**: the tracking IDs used by the request. Click one to filter the list to every loaded request that used the same session or token.
+
+Fetching a trace uses one to three of the tenant's 60 requests per minute. Stored logs trail the live tail by a few seconds, so a trace opened on a very recent request may say the tenant has not stored all of it yet. Open it again shortly after.
 
 A historical search by transaction ID accepts the ID with or without its event number. It also finds large entries that the tenant split into plaintext, which a plain transaction ID lookup misses.
 
 This is useful for following an authentication flow, an OAuth token exchange, or an IDM sync operation that spans many entries.
+
+### Risk Flags
+
+Sentinel marks events that deserve a second look. A flag is a prompt to investigate, not a verdict. Hover a badge for the reason, or expand the row to see every reason.
+
+| Flag | Severity | Raised when |
+|------|----------|-------------|
+| **Brute force** | High | 5 failed logins for one user, or 10 from one address, within 5 minutes |
+| **Password spray** | High | Failed logins for 5 different users from one address within 5 minutes |
+| **Login after failures** | High | A successful login for a user within 5 minutes of 5 or more failures |
+| **Environment change** | High | A secret, variable, promotion, or environment setting is changed (reads are ignored) |
+| **Agent privileged action** | High | An AI agent performs an administrator login or a configuration or environment change |
+| **Admin login** | Medium | A successful login in the root realm, where tenant administrators sign in |
+| **Config change** | Medium | An AM or IDM configuration change (reads are ignored) |
+| **Password change** | Medium | A self service password change, or an IDM update that changed a password |
+| **Denied burst** | Medium | 20 requests answered 401 or 403 from one address within a minute |
+| **Failed login** | Low | Any failed login |
+
+Flags are worked out from audit events, so the audit sources must be included (`am-everything` and `idm-everything` cover them; `environment-access` is needed for secret and promotion changes). Patterns are tracked across the live tail from the moment it starts, and within each page of a historical search. A flagged event is always shown, even when its logger is hidden by the noise filter or muted.
+
+### AI Agents and Automation
+
+Requests that do not come from a person at a browser are labelled with who made them:
+
+| Label | How it is recognised |
+|-------|----------------------|
+| **AI agent** (identified) | The request's `User-Agent` names a known AI agent or crawler, such as ClaudeBot, ChatGPT-User, GPTBot, or PerplexityBot |
+| **AI agent** (declared) | The OAuth client is listed in `AI_AGENT_CLIENT_IDS` |
+| **AI agent** (suspected) | The OAuth client ID contains a word such as `ai`, `mcp`, `llm`, `copilot`, or `assistant`. The word `agent` alone is not used, because policy agents such as `web-agent` are common. |
+| **Automation** | The `User-Agent` is a scripting tool or headless browser (curl, Python requests, Playwright and others), or the request is an OAuth client credentials grant |
+
+Once a request is recognised, every later event of that request carries the same label. The known user agents are listed in `src/data/agents.json` and can be edited.
+
+Recognition depends on what the tenant logs. A `User-Agent` can be set to anything, so an agent that presents itself as an ordinary browser is not detected, and "suspected" is a guess from a name. For agents you run yourself, give each its own OAuth client and list it in `AI_AGENT_CLIENT_IDS`.
 
 ### Historical Search
 
@@ -192,7 +239,7 @@ Click the export icon in the toolbar.
 |--------|-------------|
 | **JSON** | A formatted JSON array of the log entries |
 | **Text** | Readable lines with timestamp, source, level, and message |
-| **CSV** | Columns: timestamp, source, level, logger, transactionId, message |
+| **CSV** | Columns: timestamp, source, level, logger, transactionId, message, payloadJson, risks, actor |
 
 You can export everything in the buffer or only the entries currently visible after filtering.
 
@@ -219,6 +266,7 @@ Noise category choices and muted loggers are remembered in your browser's local 
 | `PORT` | Port the server listens on (always on `127.0.0.1`) | `3000` |
 | `POLL_FREQUENCY` | Default seconds between tail polls | `10` |
 | `MAX_LOG_BUFFER` | Default maximum logs held in the browser | `5000` |
+| `AI_AGENT_CLIENT_IDS` | Comma separated OAuth client IDs that are AI agents | |
 | `TENANT_URL` | E2E tests only: tenant URL | |
 | `API_KEY_ID` | E2E tests only: Log API key ID | |
 | `API_KEY_SECRET` | E2E tests only: Log API secret | |
@@ -261,7 +309,7 @@ Noise category choices and muted loggers are remembered in your browser's local 
 npm run test:unit
 ```
 
-These use Node's built in test runner and run offline. The keychain and the tenant network calls are replaced with fakes. They cover the origin and DNS policy, the local only request checks, the tenant registry, the credential store (including the in memory fallback), the saved tenant lifecycle (onboard, forget, open a client), the log API client and its error kinds (against a local stand-in tenant), log row normalization, trace IDs and noise filtering, the HTTP routes, the WebSocket tail manager, and the frontend asset and CSP checks.
+These use Node's built in test runner and run offline. The keychain and the tenant network calls are replaced with fakes. They cover the origin and DNS policy, the local only request checks, the tenant registry, the credential store (including the in memory fallback), the saved tenant lifecycle (onboard, forget, open a client), the log API client and its error kinds (against a local stand-in tenant), log row normalization, trace IDs and noise filtering, risk flags and AI agent detection, the request trace builder, the HTTP routes, the WebSocket tail manager, the assembled server (static UI, API and socket origin checks), and the frontend asset and CSP checks.
 
 ### Rebuilding the stylesheet
 
@@ -289,6 +337,7 @@ aic-sentinel/
 ├── assets/
 │   └── tailwind.css           # Tailwind input used to build the stylesheet
 ├── src/
+│   ├── app.js                 # Assembles the HTTP and WebSocket server
 │   ├── api/
 │   │   ├── logClient.js       # AIC Monitoring API client (tail and query)
 │   │   └── rateLimiter.js     # Tracks X-RateLimit headers
@@ -298,7 +347,9 @@ aic-sentinel/
 │   │   ├── savedTenants.js    # Saved tenant lifecycle: onboard, forget, open a client
 │   │   └── tenantRegistry.js  # Tenant profiles in tenants.json (no secrets)
 │   ├── logs/
-│   │   └── logEntries.js      # Raw log entry to display row, trace IDs, noise filter
+│   │   ├── logEntries.js      # Raw log entry to display row, trace IDs, noise filter
+│   │   ├── signals.js         # Risk flags and AI agent / automation detection
+│   │   └── trace.js           # One request as a timeline with a summary
 │   ├── security/
 │   │   ├── localOrigin.js     # Loopback and Origin checks, CSP header
 │   │   └── originPolicy.js    # Tenant hostname, port, and DNS validation
@@ -306,8 +357,9 @@ aic-sentinel/
 │   │   └── tailManager.js     # Per client WebSocket polling
 │   ├── routes/
 │   │   ├── connection.js      # /api/tenants: list, save, test, delete
-│   │   └── logs.js            # /api/config, sources, categories, logs/search
+│   │   └── logs.js            # /api/config, sources, categories, logs/search, logs/trace
 │   └── data/
+│       ├── agents.json        # Known AI agent and automation user agents
 │       ├── categories.json    # 14 noise filter categories
 │       └── sources.json       # Log source metadata
 ├── tests/
@@ -337,6 +389,7 @@ aic-sentinel/
 | `POST /api/tenants/:id/test` | Test a saved tenant using its stored credentials |
 | `DELETE /api/tenants/:id` | Remove a tenant profile and its keychain entry |
 | `POST /api/logs/search` | Historical search for a tenant by ID |
+| `POST /api/logs/trace` | Every stored event of one request, as a timeline with a summary |
 | `GET /api/config`, `/api/sources`, `/api/categories` | Defaults and static metadata |
 | `ws://127.0.0.1:PORT/ws/tail` | Live tailing. The client sends a `connect` message with a tenant ID. |
 

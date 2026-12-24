@@ -1,3 +1,17 @@
+// Short names for the risk IDs the server attaches to rows (src/logs/signals.js).
+const RISK_LABELS = {
+  'failed-login': 'Failed login',
+  'brute-force': 'Brute force',
+  'password-spray': 'Password spray',
+  'login-after-failures': 'Login after failures',
+  'admin-login': 'Admin login',
+  'config-change': 'Config change',
+  'environment-change': 'Environment change',
+  'credential-change': 'Password change',
+  'access-denied-burst': 'Denied burst',
+  'agent-privileged-action': 'Agent privileged action'
+};
+
 document.addEventListener('alpine:init', () => {
   Alpine.data('app', () => ({
     // Connection
@@ -56,11 +70,24 @@ document.addEventListener('alpine:init', () => {
       { id: 'idm-authentication', label: 'IDM Authentication' },
       { id: 'idm-config', label: 'IDM Config' },
       { id: 'idm-core', label: 'IDM Core' },
-      { id: 'idm-sync', label: 'IDM Sync' }
+      { id: 'idm-sync', label: 'IDM Sync' },
+      { id: 'environment-access', label: 'Environment Access' }
     ],
     logLevelFilter: 'ALL',
     textSearch: '',
     transactionIdFilter: '',
+    riskFilter: 'ALL',      // ALL | ANY | HIGH
+    actorFilter: 'ALL',     // ALL | ANY | AI | AUTOMATION
+    trackingIdFilter: '',   // follow one session or token across requests
+
+    // Trace view: one request end to end
+    _traceRequestCounter: 0,
+    _traceReturnFocus: null,
+    showTrace: false,
+    traceLoading: false,
+    traceError: '',
+    trace: null,
+
     // Noise filter categories
     noiseCategories: [],
     enabledNoiseCategories: [],
@@ -239,12 +266,32 @@ document.addEventListener('alpine:init', () => {
       // Custom noise loggers (always applied, independent of noise filter toggle)
       if (this.customNoiseLoggers.length > 0) {
         const muteSet = new Set(this.customNoiseLoggers);
-        result = result.filter(l => !muteSet.has(l.logger));
+        // A flagged row is never hidden by muting its logger.
+        result = result.filter(l => !muteSet.has(l.logger) || (l.risks && l.risks.length > 0));
       }
 
       // Level filter
       if (this.logLevelFilter !== 'ALL') {
         result = result.filter(l => l.level === this.logLevelFilter);
+      }
+
+      // Risk and actor filters
+      if (this.riskFilter === 'ANY') {
+        result = result.filter(l => l.risks && l.risks.length > 0);
+      } else if (this.riskFilter === 'HIGH') {
+        result = result.filter(l => this.riskSeverity(l) === 'high');
+      }
+      if (this.actorFilter === 'ANY') {
+        result = result.filter(l => l.actor);
+      } else if (this.actorFilter === 'AI') {
+        result = result.filter(l => l.actor && l.actor.kind === 'ai-agent');
+      } else if (this.actorFilter === 'AUTOMATION') {
+        result = result.filter(l => l.actor && l.actor.kind === 'automation');
+      }
+
+      // Session filter: rows that share a tracking ID
+      if (this.trackingIdFilter) {
+        result = result.filter(l => l.trackingIds && l.trackingIds.includes(this.trackingIdFilter));
       }
 
       // Text search
@@ -431,6 +478,7 @@ document.addEventListener('alpine:init', () => {
       this.connected = false;
       this.tailing = false;
       this.reconnecting = false;
+      this.closeTrace();
       this.logs = [];
     },
 
@@ -586,6 +634,9 @@ document.addEventListener('alpine:init', () => {
           (this.logLevelFilter !== 'ALL' ? 'Level=' + this.logLevelFilter + ', ' : '') +
           (this.textSearch ? 'Search="' + this.textSearch + '", ' : '') +
           (this.transactionIdFilter ? 'TxnID=' + this.transactionIdFilter + ', ' : '') +
+          (this.riskFilter !== 'ALL' ? 'Risk=' + this.riskFilter + ', ' : '') +
+          (this.actorFilter !== 'ALL' ? 'Actor=' + this.actorFilter + ', ' : '') +
+          (this.trackingIdFilter ? 'Session=' + this.trackingIdFilter + ', ' : '') +
           (this.customNoiseLoggers.length > 0 ? this.customNoiseLoggers.length + ' custom muted' : ''),
         'Total entries: ' + data.length,
         ''
@@ -596,6 +647,8 @@ document.addEventListener('alpine:init', () => {
         if (log.logger) lines.push('Logger: ' + log.logger);
         if (log.transactionId) lines.push('Transaction: ' + log.transactionId);
         if (log.message) lines.push('Message: ' + log.message);
+        for (const risk of (log.risks || [])) lines.push(`Risk (${risk.severity}): ${risk.reason}`);
+        if (log.actor) lines.push('Actor: ' + this.actorLabel(log.actor) + ' — ' + this.actorTitle(log.actor));
         lines.push('Payload:');
         lines.push(JSON.stringify(log.payload, null, 2));
         lines.push('');
@@ -605,25 +658,178 @@ document.addEventListener('alpine:init', () => {
 
     _exportAsCsv(data) {
       const escape = (v) => '"' + String(v || '').replace(/"/g, '""') + '"';
-      let lines = ['timestamp,source,level,logger,transactionId,message,payloadJson'];
+      let lines = ['timestamp,source,level,logger,transactionId,message,payloadJson,risks,actor'];
       for (const log of data) {
         lines.push([
           escape(log.timestamp), escape(log.source), escape(log.level),
           escape(log.logger), escape(log.transactionId), escape(log.message),
-          escape(JSON.stringify(log.payload))
+          escape(JSON.stringify(log.payload)),
+          escape((log.risks || []).map(risk => `${risk.severity}: ${risk.reason}`).join('; ')),
+          escape(this.actorLabel(log.actor))
         ].join(','));
       }
       return lines.join('\n');
     },
 
+    // ── Risks and actors ────────────────────────────────────────────────
+    get riskyLogCount() {
+      return this.logs.reduce((count, log) => count + (log.risks && log.risks.length > 0 ? 1 : 0), 0);
+    },
+
+    get agentLogCount() {
+      return this.logs.reduce((count, log) => count + (log.actor && log.actor.kind === 'ai-agent' ? 1 : 0), 0);
+    },
+
+    riskSeverity(log) {
+      return log.risks && log.risks.length > 0 ? log.risks[0].severity : '';
+    },
+
+    riskLabel(log) {
+      if (!log.risks || log.risks.length === 0) return '';
+      const label = RISK_LABELS[log.risks[0].id] || 'Risk';
+      return log.risks.length > 1 ? `${label} +${log.risks.length - 1}` : label;
+    },
+
+    riskTitle(log) {
+      return (log.risks || []).map(risk => `${risk.severity.toUpperCase()}: ${risk.reason}`).join('\n');
+    },
+
+    actorLabel(actor) {
+      if (!actor) return '';
+      const kind = actor.kind === 'ai-agent' ? 'AI agent' : 'Automation';
+      return `${kind}: ${actor.name}${actor.confidence === 'suspected' ? ' (suspected)' : ''}`;
+    },
+
+    actorTitle(actor) {
+      if (!actor) return '';
+      return actor.evidence + (actor.inherited ? ' (identified on another event of this request)' : '');
+    },
+
+    // ── Trace view ──────────────────────────────────────────────────────
     // Follow one request end to end. AIC numbers each event of a request
-    // (id/0, id/1, ...), so trace on the shared part, and prime the history
-    // search with it so older events are one click away.
-    traceTransaction(log) {
+    // (id/0, id/1, ...), so trace on the shared part. What is already on
+    // screen is shown at once; the full trace is then fetched from the tenant.
+    async traceTransaction(log) {
       const id = log.traceId || log.transactionId;
       if (!id) return;
       this.transactionIdFilter = id;
       this.historyTxnId = id;
+
+      const trace = this._traceFromBuffer(id);
+      const isCurrent = () => this.trace && this.trace.request === trace.request;
+      this._traceReturnFocus = document.activeElement;
+      this.trace = trace;
+      this.traceError = '';
+      this.showTrace = true;
+      this.traceLoading = true;
+      this.$nextTick(() => this.$refs.traceClose && this.$refs.traceClose.focus());
+
+      // A request lasts seconds, so an hour either side of the clicked event is ample.
+      const clicked = Date.parse(log.timestamp);
+      const centre = Number.isNaN(clicked) ? Date.now() : clicked;
+      const hour = 60 * 60 * 1000;
+      try {
+        const res = await fetch('/api/logs/trace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: this.selectedTenantId,
+            transactionId: id,
+            beginTime: new Date(centre - hour).toISOString(),
+            endTime: new Date(Math.min(centre + hour, Date.now())).toISOString()
+          })
+        });
+        const data = await res.json();
+        if (!isCurrent()) return; // closed, or another trace was opened meanwhile
+        if (data.error) {
+          this.traceError = data.error;
+        } else if (data.events.length >= trace.events.length) {
+          // Stored logs lag the live tail by a few seconds; never replace what
+          // is on screen with a less complete answer.
+          this.trace = { ...this._keepListRisks(data, trace), request: trace.request, complete: true };
+        }
+      } catch (e) {
+        if (isCurrent()) this.traceError = 'Network error: ' + e.message;
+      } finally {
+        if (isCurrent()) this.traceLoading = false;
+      }
+    },
+
+    _traceFromBuffer(id) {
+      const events = this.logs
+        .filter(log => (log.traceId || log.transactionId) === id)
+        .map(log => ({ ...log, expanded: false }))
+        .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+      const first = events.length > 0 ? Date.parse(events[0].timestamp) : 0;
+      let previous = first;
+      for (const event of events) {
+        const at = Date.parse(event.timestamp);
+        event.offsetMs = at - first;
+        event.stepMs = at - previous;
+        previous = at;
+      }
+      // `request` identifies this opening of the panel, so a slow answer for an
+      // earlier one is never applied to a later one.
+      return { traceId: id, request: ++this._traceRequestCounter, events, summary: null, truncated: false, complete: false };
+    },
+
+    // The tenant's trace only knows this one request. Risks that come from a
+    // pattern across requests (brute force, spray) were found in the log list,
+    // so carry them over to the matching events and the summary.
+    _keepListRisks(fromTenant, fromList) {
+      const key = (event) => `${event.timestamp}|${event.transactionId}|${event.message}`;
+      const listRisks = new Map(fromList.events.map(event => [key(event), event.risks || []]));
+      const summaryRisks = new Map(fromTenant.summary.risks.map(risk => [risk.id, risk]));
+      const order = { high: 0, medium: 1, low: 2 };
+      const events = fromTenant.events.map(event => {
+        const known = new Set((event.risks || []).map(risk => risk.id));
+        const extra = (listRisks.get(key(event)) || []).filter(risk => !known.has(risk.id));
+        for (const risk of extra) if (!summaryRisks.has(risk.id)) summaryRisks.set(risk.id, risk);
+        if (extra.length === 0) return event;
+        return { ...event, risks: [...event.risks, ...extra].sort((a, b) => order[a.severity] - order[b.severity]) };
+      });
+      const risks = [...summaryRisks.values()].sort((a, b) => order[a.severity] - order[b.severity]);
+      return { ...fromTenant, events, summary: { ...fromTenant.summary, risks } };
+    },
+
+    closeTrace() {
+      this.showTrace = false;
+      this.trace = null;
+      this.traceLoading = false;
+      if (this._traceReturnFocus && this._traceReturnFocus.focus) this._traceReturnFocus.focus();
+      this._traceReturnFocus = null;
+    },
+
+    // Show every request made with the same session or token.
+    followSession(trackingId) {
+      this.trackingIdFilter = trackingId;
+      this.transactionIdFilter = '';
+      this.closeTrace();
+    },
+
+    formatOffset(ms) {
+      if (ms === null || ms === undefined || Number.isNaN(ms)) return '';
+      return '+' + this.formatDuration(ms);
+    },
+
+    formatDuration(ms) {
+      if (ms === null || ms === undefined || Number.isNaN(ms)) return '-';
+      if (ms < 1000) return ms + 'ms';
+      if (ms < 60000) return (ms / 1000).toFixed(2) + 's';
+      return Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
+    },
+
+    // Where an event sits along the request, as CSS for its timeline marker.
+    traceMarkerStyle(event) {
+      const duration = this.trace && this.trace.events.length > 0
+        ? this.trace.events[this.trace.events.length - 1].offsetMs
+        : 0;
+      const percent = duration > 0 && event.offsetMs !== null ? (event.offsetMs / duration) * 100 : 0;
+      return { left: Math.min(Math.max(percent, 0), 100) + '%' };
+    },
+
+    copyText(text) {
+      navigator.clipboard.writeText(text);
     },
 
     // Custom noise management
@@ -649,6 +855,7 @@ document.addEventListener('alpine:init', () => {
         this.showHistory = !this.showHistory;
       }
       if (event.key === 'Escape') {
+        if (this.showTrace) { this.closeTrace(); return; }
         this.showSettings = false;
         this.showHistory = false;
         this.showExport = false;
