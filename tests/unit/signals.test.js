@@ -470,3 +470,16 @@ test('creating or deleting an account is not a password change', () => {
   const activity = (operation) => ids(createSignalDetector().annotate(row({ eventName: 'activity', operation, passwordChanged: true, objectId: 'managed/user/1' }, { source: 'idm-activity' })));
   assert.deepEqual([activity('CREATE'), activity('DELETE'), activity('PATCH')], [[], [], ['credential-change']]);
 });
+
+test('new addresses of a service account keep being flagged, lower once it has several', () => {
+  const detector = createSignalDetector();
+  const from = (ip) => detector.annotate(row(serviceCall(ip), { source: 'idm-access' })).risks.map((risk) => risk.severity);
+  const seen = ['203.0.113.1', '203.0.113.2', '203.0.113.3', '203.0.113.4', '203.0.113.5', '203.0.113.5'].map(from);
+  assert.deepEqual(seen, [[], ['medium'], ['medium'], ['low'], ['low'], []]);
+});
+
+test('failed logins that share one transaction ID still count one by one', () => {
+  const detector = createSignalDetector();
+  const last = Array.from({ length: 5 }, () => detector.annotate(row(login('jane.doe', 'FAILED', { transactionId: 'same-request-1/0' })))).pop();
+  assert.ok(ids(last).includes('brute-force'));
+});

@@ -227,7 +227,7 @@ A flag means "check this", not "this is an attack". Hover over it to see the rea
 | **Environment change** | High | A secret, variable, promotion, or environment setting is changed (reads are ignored) |
 | **Agent privileged action** | High | An AI agent performs an administrator login or a configuration or environment change |
 | **Admin login** | Medium | A person signs in to the root realm, where tenant administrators sign in. Service accounts have their own flag. OAuth clients and the platform's own services are not flagged. |
-| **New service address** | Medium | A service account is used from a second or third public address |
+| **New service address** | Medium or low | A service account is used from another public address. Low from the fourth address on. |
 | **Config change** | Medium | An AM or IDM configuration change (reads are ignored) |
 | **Password change** | Medium | A self service password change, or an IDM update that changed the password of an existing account |
 | **Denied burst** | Medium | 20 requests answered 401 or 403 from one address within a minute |

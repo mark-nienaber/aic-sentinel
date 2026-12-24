@@ -29,7 +29,7 @@ const COOKIE_LINE = /\b(?:set-)?cookie["'\\]*\s*:[^\r\n]+/gi;
 // are looked for as keys and inside text, so the two cannot drift apart.
 const SECRET_NAMES = {
   password: '(?:(?:user|new|old|current|confirm|unicode)[_-]?)?(?:password|passwd|pwd|passphrase)',
-  token: '(?:access|refresh|id|session|sso|auth)[_-]?token|authorization|(?:set-)?cookie|iplanetdirectorypro|client[_-]?assertion',
+  token: '(?:access|refresh|id|session|sso|o?auth)[_-]?token|authorization|(?:set-)?cookie|iplanetdirectorypro|client[_-]?assertion',
   key: '(?:client[_-]?)?secret|(?:x-)?api[_-]?(?:key|secret)|private[_-]?key|shared[_-]?secret',
   ssn: 'ssn|social[_-]?security(?:[_-]?number)?'
 };
@@ -37,10 +37,10 @@ const SECRET_FIELDS = Object.entries(SECRET_NAMES).map(([kind, names]) => ({ kin
 
 // name=value or "name": "value" inside a line of text. The value needs a digit
 // or a symbol, so "password: required" is left alone.
-const SECRET_NAME_IN_TEXT = new RegExp(`(?<![a-z0-9])(${Object.values(SECRET_NAMES).join('|')})(["'\\\\]*\\s*[=:]\\s*["'\\\\]*)`, 'gi');
+const SECRET_NAME_IN_TEXT = new RegExp(`(${Object.values(SECRET_NAMES).join('|')})(["'\\\\]*\\s*[=:]\\s*["'\\\\]*)`, 'gi');
 const VALUE_IN_TEXT = /[^\s"'\\,&;}]*/y;
-const QUOTED_VALUE = { '"': /(?:[^\s"\\]|\\.)*/y, "'": /(?:[^\s'\\]|\\.)*/y }; // up to the closing quote
-const OPENING_QUOTE = /[=:]\s*(["'])$/;
+const OPENING_QUOTE = /[=:]\s*(\\*)(["'])$/; // escaped when JSON is logged inside a string
+const MAX_QUOTED = 1000; // a quote without an end within this is read as unquoted
 const LOOKS_SECRET = /[\d!@#$%^*+]/;
 const MIN_VALUE_LENGTH = 6;
 
@@ -52,8 +52,18 @@ const TOO_DEEP = '[masked nested value]';
 
 const isHarmless = (text) => ALREADY_MASKED.test(text) || REFERENCE.test(text);
 
+// adminPassword -> admin_Password, LDAPPassword -> LDAP_Password
+const splitWords = (name) => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2');
+
+/** Whether a word starts here: after a separator, or at a capital as in adminPassword. */
+function startsWord(text, at) {
+  const before = text[at - 1] || '';
+  if (!/[a-z0-9]/i.test(before)) return true;
+  return /[A-Z]/.test(text[at]) && (!/[A-Z]/.test(before) || /[a-z]/.test(text[at + 1] || ''));
+}
+
 function fieldKind(name) {
-  const field = SECRET_FIELDS.find((entry) => entry.name.test(name));
+  const field = SECRET_FIELDS.find((entry) => entry.name.test(name) || entry.name.test(splitWords(name)));
   return field ? field.kind : null;
 }
 
@@ -70,6 +80,19 @@ function maskText(text, found) {
   return maskAssignments(masked, found);
 }
 
+// Where a quoted value ends: at the same quote, escaped as often as the first.
+// -1 when it is not closed on the same line.
+function closingQuote(text, start, escapes, quote) {
+  const limit = Math.min(text.length, start + MAX_QUOTED);
+  for (let at = start, slashes = 0; at < limit; at++) {
+    const character = text[at];
+    if (character === '\n' || character === '\r') return -1;
+    if (character === quote && (escapes ? slashes === escapes : slashes % 2 === 0)) return at - escapes;
+    slashes = character === '\\' ? slashes + 1 : 0;
+  }
+  return -1;
+}
+
 // Looks at every name, also one inside a value that turned out harmless. The
 // extent of a value is worked out once however many names it holds, which
 // keeps long repetitive lines quick.
@@ -80,12 +103,18 @@ function maskAssignments(text, found) {
   let lastTelling = -1; // where the value last has a digit or symbol
   SECRET_NAME_IN_TEXT.lastIndex = 0;
   for (let match; (match = SECRET_NAME_IN_TEXT.exec(text));) {
+    if (!startsWord(text, match.index)) {
+      SECRET_NAME_IN_TEXT.lastIndex = match.index + 1;
+      continue;
+    }
     const start = SECRET_NAME_IN_TEXT.lastIndex;
     if (start >= valueEnd) {
-      const quote = OPENING_QUOTE.exec(match[2]);
-      const value = quote ? QUOTED_VALUE[quote[1]] : VALUE_IN_TEXT;
-      value.lastIndex = start;
-      valueEnd = start + value.exec(text)[0].length;
+      const opening = OPENING_QUOTE.exec(match[2]);
+      valueEnd = opening ? closingQuote(text, start, opening[1].length, opening[2]) : -1;
+      if (valueEnd < 0) {
+        VALUE_IN_TEXT.lastIndex = start;
+        valueEnd = start + VALUE_IN_TEXT.exec(text)[0].length;
+      }
       lastTelling = valueEnd - 1;
       while (lastTelling >= start && !LOOKS_SECRET.test(text[lastTelling])) lastTelling--;
     }

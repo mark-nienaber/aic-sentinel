@@ -933,7 +933,7 @@ document.addEventListener('alpine:init', () => {
     exportLogs() {
       const chosen = this.exportScope === 'filtered' ? this.filteredLogs : this.logs;
       const data = this.exportMasked
-        ? chosen.map(log => ({ ...log, message: maskSecrets(log.message), payload: maskSecrets(log.payload) }))
+        ? chosen.map(log => maskSecrets(log)) // the whole row: risks and actor quote the log too
         : chosen;
       let content, ext, mime;
       const ts = new Date().toISOString().replace(/[:.]/g, '-');

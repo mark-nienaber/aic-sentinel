@@ -99,5 +99,35 @@ test('a quoted value is masked whole, also when a repeated key hides it from the
   assert.ok(!maskSecrets(text).includes('Secret123'));
   assert.equal(maskSecrets('login password="a;b}c&9xyz" ok'), 'login password="[masked password]" ok');
   assert.equal(maskSecrets('"password":"", "count":"1234567"'), '"password":"", "count":"1234567"');
-  assert.equal(maskSecrets('password: "must have 8 characters"'), 'password: "must have 8 characters"');
+});
+
+test('a quoted passphrase is masked to its closing quote, also in escaped JSON inside a line', () => {
+  assert.equal(maskSecrets('login password="correct horse 7 battery" ok'), 'login password="[masked password]" ok');
+  assert.equal(maskSecrets(String.raw`body: {\"password\":\"my long pass 1234\",\"user\":\"jane\"}`), String.raw`body: {\"password\":\"[masked password]\",\"user\":\"jane\"}`);
+  assert.ok(!maskSecrets(String.raw`x "password":"one\"two 345 six" y`).includes('345'));
+  assert.ok(!maskSecrets(String.raw`x {\"password\":\"one\\\"two 345 six\"} y`).includes('345'));
+  assert.equal(maskSecrets('password="unclosed1 and the rest of the line'), 'password="[masked password] and the rest of the line');
+  assert.equal(maskSecrets('"password":"", "count":"1234567"'), '"password":"", "count":"1234567"');
+});
+
+test('many unclosed quotes do not slow masking down', () => {
+  const started = Date.now();
+  maskSecrets('password="a '.repeat(20000));
+  maskSecrets('password="' + '\\'.repeat(200000));
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('names written as one word with capitals are recognised, as fields and in text', () => {
+  for (const name of ['adminPassword', 'bindPassword', 'dbPassword', 'LDAPPassword', 'oauthToken', 'myClientSecret', 'iPlanetDirectoryPro']) {
+    assert.ok(!JSON.stringify(maskSecrets({ [name]: 'abc123def' })).includes('abc123def'), `field ${name}`);
+    assert.ok(!maskSecrets(`login ${name}=abc123def ok`).includes('abc123def'), `text ${name}`);
+  }
+  assert.deepEqual(maskSecrets({ passwordChanged: 'abc123def', validToken: 'abc123def' }), { passwordChanged: 'abc123def', validToken: 'abc123def' });
+  assert.equal(maskSecrets('compassword=abc123def'), 'compassword=abc123def');
+});
+
+test('a whole row is masked, also where a risk or the actor quotes the log', () => {
+  const row = { message: 'm', logger: 'access', risks: [{ id: 'x', reason: 'POST /esv?api_key=abc123def456' }], actor: { name: 'a', evidence: 'token Bearer abcdefghijklmnopqrstuvwxyz' }, payload: { a: 1 } };
+  const text = JSON.stringify(maskSecrets(row));
+  assert.ok(!text.includes('abc123def456') && !text.includes('abcdefghijklmnopqrstuvwxyz'));
 });

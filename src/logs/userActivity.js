@@ -205,13 +205,15 @@ function searchesFor({ name, id }) {
 /**
  * Fetch one person's activity by username or ID, at most 24 hours of it.
  * Resolves to buildUserActivity's result plus { user, usernames, ids, names,
- * truncated }. Rejects with the client's LogApiError.
+ * truncated, nameSkipped }: `nameSkipped` when only the ID could be searched
+ * for, so failed sign-ins may be missing. Rejects with the client's LogApiError.
  */
 async function traceUser(client, { user, beginTime, endTime, signals } = {}) {
   const names = new Set();
   const ids = new Set();
   const entries = [];
   let truncated = false;
+  let nameSkipped = false;
 
   const search = async (identity) => {
     const found = await Promise.all(searchesFor(identity).map(async (query) => {
@@ -235,7 +237,13 @@ async function traceUser(client, { user, beginTime, endTime, signals } = {}) {
     const name = namesIn(entries)[user.toLowerCase()];
     if (name && !name.startsWith('service account ')) {
       names.add(name);
-      await search({ name });
+      try {
+        await search({ name });
+      } catch (error) {
+        // The name comes from the log, so it can hold anything. What the ID found still counts.
+        if (error?.kind !== 'bad_request') throw error;
+        nameSkipped = true;
+      }
     }
   } else {
     names.add(user);
@@ -261,7 +269,7 @@ async function traceUser(client, { user, beginTime, endTime, signals } = {}) {
   const activity = buildUserActivity({ names, ids, realms }, entries, { signals });
   const others = activity.steps.filter((step) => step.by).map((step) => ({ id: step.by, transactionId: step.transactionId }));
   const known = await nameIdentities(client, others, { known: entries, beginTime, endTime });
-  return { user, usernames: [...names], ids: [...ids], names: known, ...activity, truncated };
+  return { user, usernames: [...names], ids: [...ids], names: known, ...activity, truncated, nameSkipped };
 }
 
 module.exports = { buildUserActivity, traceUser };

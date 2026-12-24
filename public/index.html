@@ -632,6 +632,7 @@
                     <div><dt>Signed in</dt><dd x-text="trace.user.totals.signIns + (trace.user.totals.failedSignIns > 0 ? ', ' + trace.user.totals.failedSignIns + ' failed' : '')"></dd></div>
                     <div><dt>From</dt><dd class="is-code break-all" x-text="trace.user.addresses.join(', ') || '-'"></dd></div>
                   </dl>
+                  <p x-show="trace.user.nameSkipped" class="notice-warn text-xs rounded-md px-3 py-2">This username has characters that cannot be searched for. Only entries with the user's ID are shown, so failed sign-ins may be missing.</p>
                   <p x-show="trace.user.ids.length > 1" class="notice-warn text-xs rounded-md px-3 py-2">More than one account has this username, for example in two realms. All of them are shown.</p>
                   <div class="flex flex-wrap gap-1.5" role="group" aria-label="Show only">
                     <template x-for="item in userKinds" :key="item.kind">

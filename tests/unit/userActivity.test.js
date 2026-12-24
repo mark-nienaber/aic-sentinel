@@ -112,3 +112,11 @@ test("a source ID that happens to be someone's username is not them", () => {
   const row = recon(1000, { situation: 'CONFIRMED', action: 'UPDATE', status: 'SUCCESS', sourceObjectId: 'system/hr/account/1001', targetObjectId: `managed/alpha_user/${ADMIN}` });
   assert.deepEqual(buildUserActivity({ names: ['1001'], ids: [] }, [row]).steps, []);
 });
+
+test('a logged name that cannot be searched for does not stop the search by ID', async () => {
+  const odd = signIn(1000, 'SUCCESSFUL', { principal: ['jane"doe'] });
+  const activity = await traceUser(tenant([odd, change(2000, 'UPDATE', ['/sn'])]), { user: ID });
+  assert.deepEqual(activity.steps.map((step) => step.title), ['Signed in', 'Account changed']);
+  assert.equal(activity.nameSkipped, true);
+  assert.equal((await traceUser(tenant([signIn(1000, 'SUCCESSFUL')]), { user: ID })).nameSkipped, false);
+});

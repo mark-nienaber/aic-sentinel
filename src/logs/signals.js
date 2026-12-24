@@ -123,6 +123,7 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   const journeys = boundedMap();
   const serviceAccounts = boundedMap(); // ID to the public addresses it was used from
   let eventCounter = 0;
+  const attemptsByTrace = boundedMap(); // failed logins of each kind in one request
   const deniedByAddress = slidingWindow(limits.deniedRequestWindowMs);
   let lastTime = 0;
 
@@ -216,18 +217,19 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   }
 
   // The address of a service account's request, when it is not the first one
-  // it was used from. An account used from many places has no usual one.
+  // it was used from. An account used from many places has no usual one, so
+  // yet another matters less, but is still told.
   function unusualServiceAddress(payload) {
     const who = principalOf(payload);
     const address = payload.client?.ip || payload.entries?.[0]?.info?.ipAddress;
-    if (!isUserId(who)) return '';
+    if (!isUserId(who)) return null;
     const known = serviceAccounts.get(who);
-    if (!known && !(Array.isArray(payload.roles) && payload.roles.includes(SERVICE_ACCOUNT_ROLE))) return '';
+    if (!known && !(Array.isArray(payload.roles) && payload.roles.includes(SERVICE_ACCOUNT_ROLE))) return null;
     const addresses = known || new Set();
     if (!known) serviceAccounts.set(who, addresses);
-    if (!address || PRIVATE_ADDRESS.test(address) || addresses.has(address)) return '';
+    if (!address || PRIVATE_ADDRESS.test(address) || addresses.has(address)) return null;
     addresses.add(address);
-    return addresses.size > 1 && addresses.size <= MAX_USUAL_ADDRESSES ? address : '';
+    return addresses.size > 1 ? { address, severity: addresses.size <= MAX_USUAL_ADDRESSES ? 'medium' : 'low' } : null;
   }
 
   // Many people can share one address (an office, a VPN). Once a pattern has
@@ -264,6 +266,17 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     if (waitingNode.test(type)) journey.waited = true;
   }
 
+  // One attempt can be logged as two kinds of outcome event, which count once.
+  // The same kind again is another attempt: a caller can choose the ID of a
+  // request, so many attempts may share one.
+  function attemptOf(row, eventName) {
+    if (!row.traceId) return `event-${++eventCounter}`;
+    const key = `${row.traceId}|${eventName}`;
+    const count = (attemptsByTrace.get(key) || 0) + 1;
+    attemptsByTrace.set(key, count);
+    return `${row.traceId}|${count}`;
+  }
+
   function risksFor(row, payload, time, actor) {
     const risks = [];
     // `subject` is who or what the risk is about; rows that share a risk and
@@ -278,14 +291,13 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     const method = String(payload.http?.request?.method || '').toUpperCase();
     const result = String(payload.result || '').toUpperCase();
     let privilegedAction = false;
-    // One login attempt can be logged as more than one outcome event; count it once.
-    const attempt = row.traceId || `event-${++eventCounter}`;
     const distinct = (values) => new Set(values).size;
 
     if (LOGIN_OUTCOME_EVENTS.has(eventName) && result === 'FAILED') {
       flag('failed-login', 'low', `Failed login${who ? ` for ${who}` : ''}${address ? ` from ${address}` : ''}`, who || address);
 
       const window = minutes(limits.failedLoginWindowMs);
+      const attempt = attemptOf(row, eventName);
       const forUser = who ? distinct(failedLogins.add(`${realm}|${who}`, time, attempt)) : 0;
       const fromAddress = address ? distinct(failedByAddress.add(address, time, attempt)) : 0;
       if (forUser >= limits.failedLoginsPerUser) {
@@ -329,7 +341,7 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     }
 
     const unusual = unusualServiceAddress(payload);
-    if (unusual) flag('service-account-address', 'medium', `Service account ${who} was used from ${unusual}, after another address`, who);
+    if (unusual) flag('service-account-address', unusual.severity, `Service account ${who} was used from ${unusual.address}, after another address`, who);
 
     const isConfigEvent = eventName === 'AM-CONFIG-CHANGE' || eventName === 'CONFIG' || payload.topic === 'config';
     if (isConfigEvent && !READ_OPERATIONS.has(String(payload.operation || '').toUpperCase())) {
