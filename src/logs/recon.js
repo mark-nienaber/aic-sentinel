@@ -10,6 +10,8 @@ const { normalizeLogEntry, traceIdOf, principalOf } = require('./logEntries');
 const { situations: SITUATIONS, actions: ACTIONS } = require('../data/reconciliation.json');
 
 const CHANGING_ACTIONS = new Set(['CREATE', 'UPDATE', 'DELETE', 'LINK', 'UNLINK']);
+// Left for someone to sort out, unless the mapping dealt with it.
+const NEEDS_ATTENTION = new Set(['AMBIGUOUS', 'SOURCE_MISSING', 'MISSING', 'FOUND_ALREADY_LINKED', 'LINK_ONLY', 'SOURCE_TARGET_CONFLICT']);
 const MAX_REASON_LENGTH = 600;
 const MAX_EVIDENCE = 5;
 const MAX_PAGES = 5; // 1000 entries a page
@@ -26,23 +28,53 @@ function policyFailures(detail) {
   }).join('; ');
 }
 
+/** The first line of an exception, without the Java class and the stack below it. */
+function headline(text) {
+  return String(text).split(/\r?\n/)[0].replace(/^(?:[a-z_]\w*\.)+[A-Z][\w$]*: /, '').trim();
+}
+
 /** Why an object failed, in the words IDM logged. */
 function reasonOf(payload) {
   const parts = [];
-  const add = (value) => {
-    if (!value) return;
-    const text = (typeof value === 'string' ? value : value.message || value.reason || JSON.stringify(value))
-      .replace(/^(?:[a-z_]\w*\.)+[A-Z]\w*(?:Exception|Error): /, ''); // the Java class says nothing the text does not
+  const add = (text) => {
     if (text && !parts.some((part) => part.includes(text))) parts.push(text);
-    if (typeof value === 'object' && value.detail) {
-      add(typeof value.detail === 'string' ? value.detail : policyFailures(value.detail) || JSON.stringify(value.detail));
-    }
   };
-  add(payload.exception);
-  add(payload.messageDetail);
-  add(payload.message);
+  const detail = payload.messageDetail;
+  add(headline(payload.message || ''));
+  add(headline(payload.exception || ''));
+  if (typeof detail === 'string') add(headline(detail));
+  else if (detail) {
+    if (typeof detail.message === 'string') add(headline(detail.message));
+    // IDM puts the broken policies either in the detail or one level down.
+    add(policyFailures(detail) || policyFailures(detail.detail) || (typeof detail.detail === 'string' ? headline(detail.detail) : ''));
+    if (parts.length === 0) add(typeof detail.reason === 'string' ? detail.reason : JSON.stringify(detail));
+  }
   return parts.join('. ').slice(0, MAX_REASON_LENGTH);
 }
+
+/** IDM logs the targets an ambiguous source matched as "id, id". */
+function idsIn(value) {
+  const ids = Array.isArray(value) ? value : String(value || '').split(',');
+  return ids.map((id) => String(id).trim()).filter(Boolean);
+}
+
+/**
+ * Which linked objects an UPDATE really changed. IDM logs the action for every
+ * linked object it compares, so the run's own total and the activity log
+ * decide. Returns a test for one recon entry.
+ */
+function createUpdateCheck(run, entries, related) {
+  const compared = entries.filter(isLinkedUpdate);
+  const written = new Set(related
+    .filter(({ source, payload }) => source === 'idm-activity' && /^(UPDATE|PATCH)$/i.test(payload.operation || ''))
+    .map(({ payload }) => payload.objectId));
+  const known = compared.filter((payload) => written.has(payload.targetObjectId)).length;
+  if (run.finished && run.updated === 0) return () => false;
+  if (run.finished && known >= run.updated) return (payload) => written.has(payload.targetObjectId);
+  return () => true; // cannot tell which, so hide none of them
+}
+
+const isLinkedUpdate = (payload) => payload.action === 'UPDATE' && payload.situation === 'CONFIRMED' && !failed(payload.status);
 
 /** The same failure on different objects reads the same once IDs are out of it. */
 function reasonKey(reason) {
@@ -78,14 +110,16 @@ function describeRun(reconId, rows) {
     finished: Boolean(summary),
     state: detail.state || summary?.payload.status || '',
     stage: detail.stageDescription || '',
-    problem: summary && failed(summary.payload.status) ? reasonOf({ ...summary.payload, messageDetail: null }) : '',
+    // The message of a summary is only its totals; what went wrong is in the exception.
+    problem: summary && failed(summary.payload.status) ? headline(summary.payload.exception || '').slice(0, MAX_REASON_LENGTH) : '',
     processed: summary ? Object.values(counted).reduce((sum, count) => sum + count, 0) : null,
     failed: summary ? (counted.FAILURE ?? 0) : null,
     created: target.created ?? 0,
     updated: target.updated ?? 0,
     deleted: target.deleted ?? 0,
     linked: detail.progress?.links?.created ?? 0,
-    situations
+    situations,
+    attention: situations.filter(({ situation }) => NEEDS_ATTENTION.has(situation))
   };
 }
 
@@ -93,7 +127,7 @@ function describeRun(reconId, rows) {
  * Returns { reconId, run, groups, problems, objects, related, truncated }.
  * - `run`: see describeRun, plus `phases` and the two queries.
  * - `groups`: [{ situation, action, status, count, meaning, check, did }],
- *   failures first, then changes, then the rest.
+ *   failures first, then what needs attention, then changes, then the rest.
  * - `problems`: [{ reason, count, objects }], the commonest reason first.
  * - `objects`: one per object compared, each with `evidence`: what else the
  *   recon's requests logged about it.
@@ -122,22 +156,28 @@ function buildRecon(reconId, rawEntries, { relatedEntries = [], serverErrors = [
     .map(([name, { count, mean, max, sum }]) => ({ name, count, mean, max, sum }))
     .sort((a, b) => b.sum - a.sum);
 
-  const objects = rows.filter((row) => row.payload.entryType === 'entry').map((row) => {
+  const entries = rows.filter((row) => row.payload.entryType === 'entry');
+  const wasUpdated = createUpdateCheck(run, entries.map((row) => row.payload), related);
+  const objects = entries.map((row) => {
     const { payload } = row;
     const ids = [payload.sourceObjectId, payload.targetObjectId].filter(Boolean);
     const isFailed = failed(payload.status);
+    const unchanged = isLinkedUpdate(payload) && !wasUpdated(payload);
+    const changed = !isFailed && !unchanged && CHANGING_ACTIONS.has(payload.action);
     return {
       at: row.timestamp,
       status: payload.status || '',
       failed: isFailed,
-      changed: !isFailed && CHANGING_ACTIONS.has(payload.action),
+      changed,
+      unchanged,
+      attention: !isFailed && !changed && NEEDS_ATTENTION.has(payload.situation),
       situation: payload.situation || '',
       action: payload.action || '',
       reconciling: payload.reconciling || '',
       sourceId: payload.sourceObjectId || '',
       targetId: payload.targetObjectId || '',
       name: nameIn(payload.targetObject) || nameIn(payload.sourceObject),
-      ambiguousTargetIds: Array.isArray(payload.ambiguousTargetObjectIds) ? payload.ambiguousTargetObjectIds : [],
+      ambiguousTargetIds: idsIn(payload.ambiguousTargetObjectIds),
       reason: isFailed ? reasonOf(payload) : '',
       evidence: related
         .filter((other) => ids.some((id) => other.payload.objectId === id || String(other.payload.http?.request?.path || '').endsWith(`/${id}`) ||
@@ -150,12 +190,13 @@ function buildRecon(reconId, rawEntries, { relatedEntries = [], serverErrors = [
   const groups = new Map();
   const problems = new Map();
   for (const object of objects) {
-    const key = [object.status, object.situation, object.action].join('|');
+    const key = [object.status, object.situation, object.action, object.unchanged ? 'unchanged' : ''].join('|');
     if (!groups.has(key)) {
       const known = SITUATIONS[object.situation] || {};
       groups.set(key, {
         key, situation: object.situation, action: object.action, status: object.status, failed: object.failed, changed: object.changed,
-        count: 0, meaning: known.meaning || '', check: known.check || '', did: object.failed ? '' : ACTIONS[object.action] || ''
+        unchanged: object.unchanged, attention: object.attention,
+        count: 0, meaning: known.meaning || '', check: known.check || '', did: object.failed ? '' : object.unchanged ? 'compared them and found nothing to update' : ACTIONS[object.action] || ''
       });
     }
     groups.get(key).count++;
@@ -168,7 +209,7 @@ function buildRecon(reconId, rawEntries, { relatedEntries = [], serverErrors = [
       problems.set(reasonKey(reason), problem);
     }
   }
-  const rank = (group) => (group.failed ? 0 : group.changed ? 1 : group.check ? 2 : 3);
+  const rank = (group) => (group.failed ? 0 : group.attention ? 1 : group.changed ? 2 : group.check ? 3 : 4);
 
   return {
     reconId,
@@ -177,8 +218,19 @@ function buildRecon(reconId, rawEntries, { relatedEntries = [], serverErrors = [
     problems: [...problems.values()].sort((a, b) => b.count - a.count),
     objects,
     related: related.map(brief),
-    serverErrors: serverErrors.map(normalizeLogEntry).filter(Boolean).sort((a, b) => timeOf(a) - timeOf(b)).map(brief)
+    serverErrors: countRepeats(serverErrors.map(normalizeLogEntry).filter(Boolean).sort((a, b) => timeOf(a) - timeOf(b)).map(brief))
   };
+}
+
+/** One line for each different message, with how often it was logged. */
+function countRepeats(lines) {
+  const byMessage = new Map();
+  for (const line of lines) {
+    const known = byMessage.get(line.message);
+    if (known) known.count++;
+    else byMessage.set(line.message, { ...line, count: 1 });
+  }
+  return [...byMessage.values()];
 }
 
 async function fetchAll(client, query, maxPages) {

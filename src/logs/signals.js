@@ -280,8 +280,9 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
       }
       // Only when the journey was seen from its first request: otherwise the
       // step that checked a credential may simply have come earlier. New
-      // accounts have nothing to check yet.
-      const journey = eventName === 'AM-TREE-LOGIN-COMPLETED' ? journeyOf(row) : null;
+      // accounts have nothing to check yet. The root realm's journeys are the
+      // platform's own and cannot be edited; its logins are flagged below.
+      const journey = eventName === 'AM-TREE-LOGIN-COMPLETED' && realm !== '/' ? journeyOf(row) : null;
       if (journey && journey.nodes > 0 && journey.firstRequest === 1 && !journey.verified && !journey.registered) {
         const tree = payload.entries?.[0]?.info?.treeName || 'unknown';
         flag('no-authentication', journey.waited ? 'low' : 'medium',

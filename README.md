@@ -169,7 +169,7 @@ Every successful connection is saved automatically.
 | **Actor** | Show only rows from AI agents, from other automation, or both |
 | **Request ID** | Show the rows of a single request (transaction). |
 | **Clear filters** | Appears when any filter is on, and resets them all. |
-| **Noise Filter** | 15 categories of noise grouped by severity (High, Medium, Low, IDM), each with a toggle. High, Medium, and IDM are on by default. Low is off. The first category hides Sentinel's own requests to the log API, which the tenant audits like any other. |
+| **Noise Filter** | 15 categories of noise grouped by severity (High, Medium, Low, IDM), each with a toggle. High, Medium, and IDM are on by default. Low is off. The first category hides Sentinel's own requests to the log API, which the tenant audits like any other. Sentinel signs each of its requests, so a name copied from the log cannot hide anyone else's. |
 
 ### Transaction Tracing
 
@@ -228,10 +228,10 @@ You can also click the request ID of any recon row in the log list.
 
 The recon view answers the usual questions in order:
 
-1. **How did it go?** Totals for compared, failed and changed. IDM reports `SUCCESS` when a recon runs to the end, even if objects failed, so failures are shown separately.
+1. **How did it go?** Totals for compared, failed and changed, and what needs attention, such as ambiguous matches that IDM reports without failing. IDM reports `SUCCESS` when a recon runs to the end, even if objects failed, so failures are shown separately.
 2. **Why did objects fail?** The same failure on many objects is one line with a count and a few examples.
 3. **What did it find?** One line for each situation and action, with what the situation means and what to check. Choose a line to list its objects.
-4. **Which objects?** Failed and changed objects first, or all of them if nothing failed or changed. Open one for its source and target IDs, several matching targets if there were any, what else was logged about it, and the entry itself.
+4. **Which objects?** Objects that failed, changed or need attention, or all of them if there are none. IDM logs `UPDATE` for every linked object it compares; those it did not change are marked "no change needed". Open one for its source and target IDs, several matching targets if there were any, what else was logged about it, and the entry itself.
 5. **Was it something else?** Errors IDM logged while the recon ran, which may be unrelated, and the slowest phases.
 
 **Show only the request I opened** goes back to the single request. Everything comes from the audit log, so no IDM administrator token is needed. A very large recon is not listed whole: its totals and failures are fetched first, and the view says that it is incomplete. Opening a recon uses a few of the tenant's requests per minute.
@@ -418,7 +418,7 @@ aic-sentinel/
 ├── src/
 │   ├── app.js                 # Assembles the HTTP and WebSocket server
 │   ├── api/
-│   │   ├── clientIdentity.js  # The name Sentinel gives itself, so it can hide its own requests
+│   │   ├── clientIdentity.js  # Signs Sentinel's own requests, so it can hide them and only them
 │   │   ├── logClient.js       # AIC Monitoring API client (tail and query)
 │   │   └── rateLimiter.js     # Tracks X-RateLimit headers
 │   ├── credentials/

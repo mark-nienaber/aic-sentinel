@@ -44,3 +44,43 @@ test('a secret is masked however deeply it is nested', () => {
 
   assert.doesNotMatch(JSON.stringify(maskSecrets(nested)), /Hunter2/);
 });
+
+test('every secret field is masked as a key, in a line of text and in JSON logged as text', () => {
+  const names = ['password', 'userPassword', 'new_password', 'old-password', 'unicodePwd', 'passphrase', 'client_secret', 'clientSecret', 'secret',
+    'api_key', 'x-api-secret', 'private-key', 'sharedSecret', 'access_token', 'refreshToken', 'session_token', 'authorization', 'iPlanetDirectoryPro', 'ssn'];
+  const value = 'Zq81-value';
+  for (const name of names) {
+    for (const form of [{ [name]: value }, `${name}=${value}`, `x: ${name}: ${value} sent`, `{"${name}":"${value}"}`, `body {"${name}": "${value}"} sent`]) {
+      assert.doesNotMatch(JSON.stringify(maskSecrets(form)), /Zq81/, `${name} in ${JSON.stringify(form)}`);
+      assert.equal(findSecrets(form).length, 1, `${name} in ${JSON.stringify(form)}`);
+    }
+  }
+});
+
+test('a secret field is masked whatever its shape', () => {
+  assert.deepEqual(maskSecrets({ password: ['one-1', 'two-2'], pwd: 12345678, secret: { current: 'abc', enabled: true, old: null } }), {
+    password: ['[masked password]', '[masked password]'], pwd: '[masked password]', secret: { current: '[masked key]', enabled: true, old: null }
+  });
+});
+
+test('only a whole placeholder counts as already masked', () => {
+  for (const password of ['hidden4Now', 'masked-Man', 'redacted1', '[hidden']) assert.notEqual(maskSecrets({ password }).password, password);
+  for (const password of ['hidden', '[REDACTED]', '[masked password]', '****', '&{esv.my.secret}']) assert.equal(maskSecrets({ password }).password, password);
+});
+
+test('authorization and cookie headers in text are masked whole', () => {
+  const text = 'Authorization: Basic dXNlcjpwYXNzMQ==\nCookie: theme=dark; amlbcookie=01; sid=Zq81abc';
+  assert.doesNotMatch(maskSecrets(text), /dXNl|Zq81|amlb/);
+});
+
+test('a value IDM encrypted is masked but raises no flag', () => {
+  const value = { password: { $crypto: { type: 'x-simple-encryption', value: { data: 'c2VjcmV0MQ==' } } } };
+  assert.deepEqual(findSecrets(value), []);
+  assert.doesNotMatch(JSON.stringify(maskSecrets(value)), /c2Vj/);
+});
+
+test('a long hostile line does not hold up the viewer', () => {
+  const started = Date.now();
+  for (const text of ['cookie:', 'password=', 'api-', 'eyJ', 'authorization: basic ', 'cookie: \\']) maskSecrets(text.repeat(30_000));
+  assert.ok(Date.now() - started < 2000);
+});

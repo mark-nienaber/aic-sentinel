@@ -240,7 +240,7 @@ test('requests name the viewer, so its own log requests can be told apart in the
   await withTenant((req, res) => { userAgent = req.headers['user-agent']; respond(200, { result: [] })(req, res); },
     (client) => client.tail('am-everything', null));
 
-  assert.match(userAgent, /^aic-sentinel\/[0-9a-f]{32}$/);
+  assert.match(userAgent, /^aic-sentinel\/\d{13}-[0-9a-f]{16}-[0-9a-f]{64}$/);
 });
 
 test('a journey is searched by its tracking ID and by the requests that belong to it', async () => {

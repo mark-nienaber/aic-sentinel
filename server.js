@@ -10,7 +10,7 @@ const { rememberIdentity } = require('./src/api/clientIdentity');
 const PORT = process.env.PORT || 3000;
 
 const tenantRegistry = new TenantRegistry();
-rememberIdentity(path.join(path.dirname(tenantRegistry.filePath), 'client-id'));
+rememberIdentity(path.join(path.dirname(tenantRegistry.filePath), 'client-key'));
 
 const server = createSentinelServer({
   savedTenants: new SavedTenants({

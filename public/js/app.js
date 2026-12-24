@@ -1262,12 +1262,26 @@ document.addEventListener('alpine:init', () => {
       return parts.join(', ') || (run.finished ? 'nothing changed' : '');
     },
 
+    // Situations IDM only reports, in words: "1 ambiguous, 1 source missing".
+    reconAttention(run) {
+      return ((run && run.attention) || []).map(({ situation, count }) => `${count} ${situation.toLowerCase().replace(/_/g, ' ')}`).join(', ');
+    },
+
+    // What was done with an object or a group of them, and its colour.
+    reconOutcome(item) {
+      const action = item.action || 'no action';
+      if (item.failed) return { text: `${action} failed`, mark: 'mark-high' };
+      if (item.attention) return { text: action, mark: 'mark-medium' };
+      if (item.unchanged) return { text: 'no change needed', mark: 'mark-plain' };
+      return { text: action, mark: item.changed ? 'mark-ok' : 'mark-plain' };
+    },
+
     get reconObjects() {
       const recon = this.trace && this.trace.recon;
       if (!recon) return [];
       // Nothing chosen: what failed or changed, or everything if nothing did.
       if (this.reconGroup) return recon.objects.filter(object => object.group === this.reconGroup);
-      const notable = recon.objects.filter(object => object.failed || object.changed);
+      const notable = recon.objects.filter(object => object.failed || object.changed || object.attention);
       return notable.length > 0 ? notable : recon.objects;
     },
 
@@ -1277,7 +1291,7 @@ document.addEventListener('alpine:init', () => {
       const count = this.reconObjects.length;
       const group = recon.groups.find(item => item.key === this.reconGroup);
       if (group) return `${count} ${group.situation || 'unknown'}, ${group.action || 'no action'}`;
-      return recon.objects.some(object => object.failed || object.changed) ? `${count} failed or changed` : `All ${count} objects`;
+      return recon.objects.some(object => object.failed || object.changed || object.attention) ? `${count} that failed, changed or need attention` : `All ${count} objects`;
     },
 
     // ── CIBA ────────────────────────────────────────────────────────────

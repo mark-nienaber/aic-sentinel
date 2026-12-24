@@ -5,7 +5,7 @@
  */
 const shippedCategories = require('../data/categories.json').noiseCategories || [];
 
-const { userAgent } = require('../api/clientIdentity');
+const { isOwnUserAgent } = require('../api/clientIdentity');
 
 const MAX_MESSAGE_LENGTH = 500;
 const MAX_PREVIEW_LENGTH = 120;
@@ -191,7 +191,7 @@ function createNoiseFilter(enabledCategoryIds, categories = shippedCategories) {
 
   return (raw) => {
     if (raw?.type === 'text/plain' && loggers.has('text/plain')) return true;
-    if (hidesOwnRequests && isOwnLogRequest(raw?.payload)) return true;
+    if (hidesOwnRequests && isOwnLogRequest(raw)) return true;
     const logger = raw?.payload?.logger;
     if (typeof logger !== 'string') return false;
     return loggers.has(logger) || prefixes.some((prefix) => logger.startsWith(prefix));
@@ -199,11 +199,12 @@ function createNoiseFilter(enabledCategoryIds, categories = shippedCategories) {
 }
 
 // This installation's own request to the tenant's log API, which the tenant
-// audits like any other. Only the exact name counts: see clientIdentity.js.
-function isOwnLogRequest(payload) {
+// audits like any other. Only a name it signed counts: see clientIdentity.js.
+function isOwnLogRequest(raw) {
+  const payload = raw?.payload;
   if (!payload || payload.eventName !== 'LOG-ACCESS-OUTCOME') return false;
   const header = payload.http?.request?.headers?.['user-agent'];
-  return (Array.isArray(header) ? header[0] : header) === userAgent();
+  return isOwnUserAgent(Array.isArray(header) ? header[0] : header, raw.timestamp);
 }
 
 module.exports = { normalizeLogEntry, createNoiseFilter, traceIdOf, principalOf };

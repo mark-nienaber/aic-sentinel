@@ -127,3 +127,51 @@ test('a policy failure names the field and the rule it broke', () => {
 
   assert.equal(buildRecon(R, [refused]).problems[0].reason, 'Policy validation failed. mail: VALID_EMAIL_ADDRESS_FORMAT; sn: REQUIRED');
 });
+
+// ── Shapes seen in a real tenant ────────────────────────────────────────
+const finished = (progress, extra = {}) => recon(900, { entryType: 'summary', status: 'SUCCESS', messageDetail: { state: 'SUCCESS', progress }, ...extra });
+const written = (n) => raw(125, { eventName: 'activity', objectId: `managed/user/${n}`, operation: 'UPDATE' }, 'idm-activity');
+const linked = [1, 2, 3].map((n) => object(100 + n, 'SUCCESS', 'CONFIRMED', 'UPDATE', n));
+
+test('a failure is told without its Java stack, with the broken policy from the entry itself', () => {
+  const refused = object(150, 'FAILURE', 'ABSENT', 'CREATE', 6, {
+    message: 'Policy validation failed',
+    exception: 'org.forgerock.openidm.sync.SynchronizationException: Policy validation failed\n\tat org.forgerock.openidm.sync.SyncOperation.create(SyncOperation.java:1268)\nCaused by: x',
+    messageDetail: { result: false, failedPolicyRequirements: [{ property: 'mail', policyRequirements: [{ policyRequirement: 'VALID_EMAIL_ADDRESS_FORMAT' }] }] }
+  });
+  const schema = object(151, 'FAILURE', 'ABSENT', 'CREATE', 7, {
+    message: 'Object Class Violation: missing "sn"', messageDetail: { reason: 'objectClassViolation', parameters: { violations: [] } }
+  });
+
+  assert.deepEqual(buildRecon(R, [refused, schema]).problems.map((problem) => problem.reason).sort(),
+    ['Object Class Violation: missing "sn"', 'Policy validation failed. mail: VALID_EMAIL_ADDRESS_FORMAT']);
+});
+
+test('a linked object IDM compared but did not update is not a change', () => {
+  const none = buildRecon(R, [...linked, finished({ target: { updated: 0, unchanged: 3 } })]);
+  const one = buildRecon(R, [...linked, finished({ target: { updated: 1, unchanged: 2 } })], { relatedEntries: [written(2)] });
+  const unknown = buildRecon(R, [...linked, finished({ target: { updated: 1, unchanged: 2 } })]);
+
+  assert.deepEqual(none.objects.map((entry) => entry.changed), [false, false, false]);
+  assert.deepEqual(one.objects.filter((entry) => entry.changed).map((entry) => entry.targetId), ['managed/user/2']);
+  assert.deepEqual(one.groups.map((group) => [group.count, group.changed]), [[1, true], [2, false]]);
+  assert.equal(unknown.objects.every((entry) => entry.changed), true, 'when it cannot tell which, none is hidden');
+});
+
+test('what IDM only reports needs attention, and comes before what changed', () => {
+  const ambiguous = object(160, 'SUCCESS', 'AMBIGUOUS', 'REPORT', 8, { targetObjectId: null, ambiguousTargetObjectIds: 'id-1, id-2' });
+  const { groups, objects } = buildRecon(R, [entries[3], ambiguous]);
+
+  assert.deepEqual(groups.map((group) => [group.situation, group.attention]), [['AMBIGUOUS', true], ['ABSENT', false]]);
+  assert.deepEqual(objects.find((entry) => entry.attention).ambiguousTargetIds, ['id-1', 'id-2']);
+});
+
+test('a cancelled recon says so without repeating its totals as a problem', () => {
+  const { run } = buildRecon(R, [recon(900, { entryType: 'summary', status: 'FAILURE', message: 'SOURCE_IGNORED: 0 ABSENT: 366', messageDetail: { state: 'CANCELED' } })]);
+  assert.deepEqual([run.state, run.problem], ['CANCELED', '']);
+});
+
+test('a server error logged many times is one line with a count', () => {
+  const warning = (ms) => ({ timestamp: at(ms), source: 'idm-core', type: 'text/plain', payload: 'WARNING: Failed to create target object' });
+  assert.deepEqual(buildRecon(R, entries, { serverErrors: [warning(1), warning(2)] }).serverErrors.map((line) => line.count), [2]);
+});

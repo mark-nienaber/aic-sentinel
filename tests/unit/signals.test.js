@@ -425,3 +425,10 @@ test('an entry holding a secret is flagged without repeating it', () => {
   assert.match(risk.reason, /a password hash \(targetObject\.password\)/);
   assert.doesNotMatch(risk.reason, /q7q7/);
 });
+
+test('the platform\'s own root realm journeys are admin logins, not journeys without authentication', () => {
+  const detector = createSignalDetector();
+  const common = { realm: '/', transactionId: 'svc-1/0', trackingIds: ['svc-1'] };
+  detector.annotate(row({ ...common, eventName: 'AM-NODE-LOGIN-COMPLETED', entries: [{ info: { treeName: 'Internal', nodeType: 'ScriptedDecisionNode', nodeOutcome: 'True' } }] }));
+  assert.deepEqual(ids(detector.annotate(row(login('svc', 'SUCCESSFUL', { ...common, entries: [{ info: { treeName: 'Internal' } }] })))), ['admin-login']);
+});

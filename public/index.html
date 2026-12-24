@@ -486,11 +486,13 @@
                       <span class="font-mono text-xs text-ink break-all" x-text="trace.recon.run.mapping"></span>
                     </div>
                     <p x-show="!trace.recon.run.finished" class="notice-warn text-xs rounded-md px-3 py-2">No summary has been logged. The recon is still running, was stopped, or finished outside this period.</p>
+                    <p x-show="trace.recon.run.state === 'CANCELED'" class="notice-warn text-xs rounded-md px-3 py-2">This recon was cancelled. Objects it had not reached were not compared.</p>
                     <p x-show="trace.recon.run.problem" class="notice-error text-xs rounded-md px-3 py-2 break-words" x-text="trace.recon.run.problem"></p>
                     <dl class="fields">
                       <div><dt>Compared</dt><dd x-text="trace.recon.run.processed ?? trace.recon.objects.length"></dd></div>
                       <div><dt>Failed</dt><dd :class="trace.recon.problems.length > 0 ? 'text-error' : ''" x-text="trace.recon.run.failed ?? trace.recon.objects.filter(object => object.failed).length"></dd></div>
                       <div><dt>Changes</dt><dd x-text="reconChanges(trace.recon.run) || '-'"></dd></div>
+                      <div x-show="reconAttention(trace.recon.run)"><dt>Needs attention</dt><dd x-text="reconAttention(trace.recon.run)"></dd></div>
                       <div><dt>Duration</dt><dd x-text="trace.recon.run.durationMs === null ? '-' : formatDuration(trace.recon.run.durationMs)"></dd></div>
                       <div><dt>Started</dt><dd x-text="formatDateTime(trace.recon.run.startedAt)"></dd></div>
                       <div><dt>By</dt><dd><button class="name-button" @click="giveName(trace.recon.run.startedBy)" :title="trace.recon.run.startedBy + '. Select to name this ID.'" x-text="named(trace.recon.run.startedBy) || '-'"></button></dd></div>
@@ -519,7 +521,7 @@
                         <span class="min-w-0">
                           <span class="flex flex-wrap items-center gap-1.5">
                             <span class="font-medium text-ink" x-text="group.situation || 'No situation'"></span>
-                            <span class="mark" :class="group.failed ? 'mark-high' : (group.changed ? 'mark-ok' : 'mark-plain')" x-text="group.failed ? (group.action + ' failed') : (group.action || 'no action')"></span>
+                            <span class="mark" :class="reconOutcome(group).mark" x-text="reconOutcome(group).text"></span>
                           </span>
                           <span class="block text-slate-300 mt-0.5" x-text="group.meaning + (group.did ? ' IDM ' + group.did + '.' : '')"></span>
                           <span x-show="group.check" class="block text-slate-400 mt-0.5" x-text="group.check"></span>
@@ -535,7 +537,7 @@
                         <button class="recon-object" :class="object.failed ? 'is-error' : ''" @click="object.expanded = !object.expanded" :aria-expanded="object.expanded ? 'true' : 'false'">
                           <span class="flex flex-wrap items-center gap-1.5">
                             <span class="font-medium text-ink break-all" x-text="object.name || named(object.targetId || object.sourceId)"></span>
-                            <span class="mark" :class="object.failed ? 'mark-high' : (object.changed ? 'mark-ok' : 'mark-plain')" x-text="object.situation + ', ' + object.action + (object.failed ? ' failed' : '')"></span>
+                            <span class="mark" :class="reconOutcome(object).mark" x-text="object.situation + ', ' + reconOutcome(object).text"></span>
                           </span>
                           <span x-show="object.reason" class="block text-error break-words mt-1" x-text="named(object.reason)"></span>
                         </button>
@@ -563,7 +565,7 @@
                   <div x-show="trace.recon.serverErrors.length > 0" class="px-4 py-3 border-b border-slate-700 text-xs">
                     <h3 class="font-medium text-slate-400 mb-2">Errors IDM logged while it ran. They may be unrelated.</h3>
                     <template x-for="(item, itemIndex) in trace.recon.serverErrors.slice(0, 20)" :key="itemIndex">
-                      <div class="font-mono break-words mb-1"><span class="text-slate-400" x-text="formatTime(item.timestamp)"></span> <span x-text="item.message"></span></div>
+                      <div class="font-mono break-words mb-1"><span class="text-slate-400" x-text="formatTime(item.timestamp)"></span> <span x-text="item.message + (item.count > 1 ? ' (' + item.count + ' times)' : '')"></span></div>
                     </template>
                   </div>
 
@@ -1002,7 +1004,7 @@
               <span class="mark" :class="reconState(run).mark" x-text="reconState(run).text"></span>
               <span class="font-mono text-ink break-all" x-text="run.mapping"></span>
             </span>
-            <span class="block text-slate-300 mt-1" x-text="[run.processed !== null ? run.processed + ' compared' : '', reconChanges(run), run.durationMs !== null ? 'took ' + formatDuration(run.durationMs) : ''].filter(Boolean).join(', ')"></span>
+            <span class="block text-slate-300 mt-1" x-text="[run.processed !== null ? run.processed + ' compared' : '', reconChanges(run), reconAttention(run), run.durationMs !== null ? 'took ' + formatDuration(run.durationMs) : ''].filter(Boolean).join(', ')"></span>
             <span class="block text-slate-400 mt-0.5" x-text="formatDateTime(run.startedAt) + ' by ' + named(run.startedBy)"></span>
           </button>
         </template>

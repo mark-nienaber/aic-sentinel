@@ -305,7 +305,7 @@ test('starting a search again starts its pattern counts again', async () => {
 test('history search hides the noise categories that are switched on, but never a flagged row', async () => {
   const ownRequest = {
     timestamp: '2026-12-24T10:00:00Z', source: 'log-access', type: 'application/json',
-    payload: { eventName: 'LOG-ACCESS-OUTCOME', transactionId: 'own-11111111/0', http: { request: { method: 'GET', path: '/monitoring/logs', headers: { 'user-agent': [require('../../src/api/clientIdentity').userAgent()] } } } }
+    payload: { eventName: 'LOG-ACCESS-OUTCOME', transactionId: 'own-11111111/0', http: { request: { method: 'GET', path: '/monitoring/logs', headers: { 'user-agent': [require('../../src/api/clientIdentity').userAgent(Date.parse('2026-12-24T10:00:00Z'))] } } } }
   };
   const tenants = { openClient: async () => ({ query: async () => ({ data: { result: [ownRequest, failedLogin(1)] } }), destroy() {} }) };
 
