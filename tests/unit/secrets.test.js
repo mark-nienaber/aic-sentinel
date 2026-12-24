@@ -106,13 +106,16 @@ test('a quoted passphrase is masked to its closing quote, also in escaped JSON i
   assert.equal(maskSecrets(String.raw`body: {\"password\":\"my long pass 1234\",\"user\":\"jane\"}`), String.raw`body: {\"password\":\"[masked password]\",\"user\":\"jane\"}`);
   assert.ok(!maskSecrets(String.raw`x "password":"one\"two 345 six" y`).includes('345'));
   assert.ok(!maskSecrets(String.raw`x {\"password\":\"one\\\"two 345 six\"} y`).includes('345'));
-  assert.equal(maskSecrets('password="unclosed1 and the rest of the line'), 'password="[masked password] and the rest of the line');
+  assert.equal(maskSecrets('password="unclosed1 and the rest of the line'), 'password="[masked password]');
+  assert.equal(maskSecrets('password="a;b}c&9xyz\nnext line'), 'password="[masked password]\nnext line');
+  assert.equal(maskSecrets(`password="${'ab, c;'.repeat(400)}9" ok`), 'password="[masked password]" ok');
   assert.equal(maskSecrets('"password":"", "count":"1234567"'), '"password":"", "count":"1234567"');
 });
 
 test('many unclosed quotes do not slow masking down', () => {
   const started = Date.now();
   maskSecrets('password="a '.repeat(20000));
+  maskSecrets(`password="${'secret=\\'.repeat(20000)}`);
   maskSecrets('password="' + '\\'.repeat(200000));
   assert.ok(Date.now() - started < 2000);
 });

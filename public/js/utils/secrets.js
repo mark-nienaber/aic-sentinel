@@ -40,7 +40,6 @@ const SECRET_FIELDS = Object.entries(SECRET_NAMES).map(([kind, names]) => ({ kin
 const SECRET_NAME_IN_TEXT = new RegExp(`(${Object.values(SECRET_NAMES).join('|')})(["'\\\\]*\\s*[=:]\\s*["'\\\\]*)`, 'gi');
 const VALUE_IN_TEXT = /[^\s"'\\,&;}]*/y;
 const OPENING_QUOTE = /[=:]\s*(\\*)(["'])$/; // escaped when JSON is logged inside a string
-const MAX_QUOTED = 1000; // a quote without an end within this is read as unquoted
 const LOOKS_SECRET = /[\d!@#$%^*+]/;
 const MIN_VALUE_LENGTH = 6;
 
@@ -81,16 +80,16 @@ function maskText(text, found) {
 }
 
 // Where a quoted value ends: at the same quote, escaped as often as the first.
-// -1 when it is not closed on the same line.
+// Without one, for example in a line that was cut off, at the end of the line.
 function closingQuote(text, start, escapes, quote) {
-  const limit = Math.min(text.length, start + MAX_QUOTED);
-  for (let at = start, slashes = 0; at < limit; at++) {
+  let at = start;
+  for (let slashes = 0; at < text.length; at++) {
     const character = text[at];
-    if (character === '\n' || character === '\r') return -1;
+    if (character === '\n' || character === '\r') break;
     if (character === quote && (escapes ? slashes === escapes : slashes % 2 === 0)) return at - escapes;
     slashes = character === '\\' ? slashes + 1 : 0;
   }
-  return -1;
+  return at;
 }
 
 // Looks at every name, also one inside a value that turned out harmless. The
@@ -110,8 +109,9 @@ function maskAssignments(text, found) {
     const start = SECRET_NAME_IN_TEXT.lastIndex;
     if (start >= valueEnd) {
       const opening = OPENING_QUOTE.exec(match[2]);
-      valueEnd = opening ? closingQuote(text, start, opening[1].length, opening[2]) : -1;
-      if (valueEnd < 0) {
+      if (opening) {
+        valueEnd = closingQuote(text, start, opening[1].length, opening[2]);
+      } else {
         VALUE_IN_TEXT.lastIndex = start;
         valueEnd = start + VALUE_IN_TEXT.exec(text)[0].length;
       }
