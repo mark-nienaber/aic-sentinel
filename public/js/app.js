@@ -12,6 +12,8 @@ const RISK_LABELS = {
   'agent-privileged-action': 'Agent privileged action'
 };
 
+const ROW_BATCH = 300; // rows drawn at a time
+
 document.addEventListener('alpine:init', () => {
   Alpine.data('app', () => ({
     // Connection
@@ -80,6 +82,28 @@ document.addEventListener('alpine:init', () => {
     actorFilter: 'ALL',     // ALL | ANY | AI | AUTOMATION
     trackingIdFilter: '',   // follow one session or token across requests
 
+    // Look and layout. The trace panel sits beside the log list: it can be
+    // resized, given the full width, and takes it all when there is no room
+    // for both.
+    theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+    wrapLines: false,
+    workspaceWidth: 0,
+    traceWidth: 520,
+    traceMaximised: false,
+    resizing: false,
+
+    // Rows are drawn in batches as you scroll, so a full buffer stays quick.
+    renderLimit: ROW_BATCH,
+
+    // Incidents: flagged rows that belong together
+    incidentFilter: '',
+    showIncidents: true,
+
+    // Full view of one log entry
+    inspected: null,
+    inspectorWrap: true,
+    _inspectorReturnFocus: null,
+
     // Trace view: one request end to end
     _traceRequestCounter: 0,
     _traceReturnFocus: null,
@@ -121,6 +145,7 @@ document.addEventListener('alpine:init', () => {
     rateLimit: { limit: 0, remaining: 0, resetTime: 0 },
 
     async init() {
+      this._restoreLayout();
       try {
         const res = await fetch('/api/config');
         const config = await res.json();
@@ -139,8 +164,16 @@ document.addEventListener('alpine:init', () => {
         if (data.noiseCategories) {
           this.noiseCategories = data.noiseCategories;
           const saved = localStorage.getItem('aic-sentinel-noise-categories');
-          if (saved) this.enabledNoiseCategories = JSON.parse(saved);
-          else this.enabledNoiseCategories = data.noiseCategories.filter(c => c.defaultEnabled).map(c => c.id);
+          const defaults = data.noiseCategories.filter(c => c.defaultEnabled).map(c => c.id);
+          if (saved) {
+            // A category added since the selection was saved starts at its default.
+            const known = JSON.parse(localStorage.getItem('aic-sentinel-noise-known') || '[]');
+            const chosen = JSON.parse(saved);
+            this.enabledNoiseCategories = [...chosen, ...defaults.filter(id => !known.includes(id) && !chosen.includes(id))];
+          } else {
+            this.enabledNoiseCategories = defaults;
+          }
+          localStorage.setItem('aic-sentinel-noise-known', JSON.stringify(data.noiseCategories.map(c => c.id)));
         }
       } catch (e) {
         console.error('Failed to load categories:', e);
@@ -188,6 +221,251 @@ document.addEventListener('alpine:init', () => {
         localStorage.removeItem('aic-sentinel-connection');
         localStorage.removeItem('aic-sentinel-session');
       }
+    },
+
+    // ── Look and layout ─────────────────────────────────────────────────
+    _restoreLayout() {
+      try {
+        this.wrapLines = localStorage.getItem('aic-sentinel-wrap-lines') === '1';
+        this.showIncidents = localStorage.getItem('aic-sentinel-incidents') !== '0';
+        const width = Number(localStorage.getItem('aic-sentinel-trace-width'));
+        if (width > 0) this.traceWidth = width;
+      } catch {}
+      this.$nextTick(() => {
+        const workspace = this.$refs.workspace;
+        if (!workspace) return;
+        const measure = () => { this.workspaceWidth = Math.round(workspace.getBoundingClientRect().width); };
+        measure();
+        if (window.ResizeObserver) new ResizeObserver(measure).observe(workspace);
+        else window.addEventListener('resize', measure);
+      });
+    },
+
+    _remember(key, value) {
+      try { localStorage.setItem(key, value); } catch {}
+    },
+
+    toggleTheme() {
+      this.theme = this.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = this.theme;
+      this._remember('aic-sentinel-theme', this.theme);
+    },
+
+    toggleWrap() {
+      this.wrapLines = !this.wrapLines;
+      this._remember('aic-sentinel-wrap-lines', this.wrapLines ? '1' : '0');
+    },
+
+    get traceOpen() {
+      return this.showTrace && Boolean(this.trace);
+    },
+
+    // Is there room for the list and the trace side by side?
+    get canSplit() {
+      return this.workspaceWidth >= PANEL_MIN_WIDTH + LIST_MIN_WIDTH;
+    },
+
+    get traceFull() {
+      return this.traceMaximised || !this.canSplit;
+    },
+
+    get traceWidthPx() {
+      return clampPanelWidth(this.traceWidth, this.workspaceWidth);
+    },
+
+    get tracePaneStyle() {
+      return { width: this.traceFull ? 'auto' : this.traceWidthPx + 'px' };
+    },
+
+    // The list drops columns as it narrows, so the message keeps its room.
+    // What a row no longer shows is in its details.
+    get listMode() {
+      const width = this.traceOpen && !this.traceFull ? this.workspaceWidth - this.traceWidthPx : this.workspaceWidth;
+      if (width > 0 && width < 640) return 'is-tight';
+      if (width > 0 && width < 1040) return 'is-compact';
+      return '';
+    },
+
+    setTraceWidth(width) {
+      this.traceWidth = clampPanelWidth(width, this.workspaceWidth);
+      this._remember('aic-sentinel-trace-width', String(this.traceWidth));
+    },
+
+    resetTraceWidth() {
+      this.setTraceWidth(520);
+    },
+
+    startResize(event) {
+      const workspace = this.$refs.workspace;
+      const handle = event.currentTarget;
+      if (!workspace) return;
+      event.preventDefault();
+      const right = workspace.getBoundingClientRect().right;
+      const move = (moveEvent) => { this.traceWidth = clampPanelWidth(right - moveEvent.clientX, this.workspaceWidth); };
+      const stop = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', stop);
+        handle.removeEventListener('pointercancel', stop);
+        document.body.classList.remove('is-resizing');
+        this.resizing = false;
+        this.setTraceWidth(this.traceWidth);
+      };
+      if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', stop);
+      handle.addEventListener('pointercancel', stop);
+      document.body.classList.add('is-resizing');
+      this.resizing = true;
+    },
+
+    splitterKeydown(event) {
+      const step = event.shiftKey ? 96 : 24;
+      if (event.key === 'ArrowLeft') this.setTraceWidth(this.traceWidthPx + step);
+      else if (event.key === 'ArrowRight') this.setTraceWidth(this.traceWidthPx - step);
+      else if (event.key === 'Home') this.setTraceWidth(this.workspaceWidth);
+      else if (event.key === 'End') this.setTraceWidth(0);
+      else if (event.key === 'Enter') this.traceMaximised = true;
+      else return;
+      event.preventDefault();
+    },
+
+    sourceClass(source) {
+      if (!source) return '';
+      if (source.startsWith('am-')) return 'source-am';
+      if (source.startsWith('idm-')) return 'source-idm';
+      return 'source-env';
+    },
+
+    rowTone(log) {
+      const level = (log.level || '').toUpperCase();
+      if (level === 'ERROR' || level === 'SEVERE') return 'is-error';
+      if (level === 'WARN' || level === 'WARNING') return 'is-warn';
+      return '';
+    },
+
+    levelClass(log) {
+      const level = (log.level || '').toUpperCase();
+      if (level === 'SEVERE') return 'level-ERROR';
+      return level === 'ERROR' || level === 'WARN' || level === 'WARNING' ? 'level-' + level : 'quiet';
+    },
+
+    isTraced(log) {
+      if (!this.traceOpen || !log.transactionId) return false;
+      const id = log.traceId || log.transactionId;
+      if (this.trace.scope === 'journey') return (this.trace.requests || []).some(request => request.traceId === id);
+      return id === this.trace.traceId;
+    },
+
+    // ── Drawing rows in batches ─────────────────────────────────────────
+    get visibleLogs() {
+      const rows = this.filteredLogs;
+      return rows.length > this.renderLimit ? rows.slice(0, this.renderLimit) : rows;
+    },
+
+    showMoreRows() {
+      this.renderLimit = nextRenderLimit(this.renderLimit, this.filteredLogs.length);
+    },
+
+    // ── Incidents ───────────────────────────────────────────────────────
+    get incidents() {
+      return buildIncidents(this.logs);
+    },
+
+    toggleIncidents() {
+      this.showIncidents = !this.showIncidents;
+      this._remember('aic-sentinel-incidents', this.showIncidents ? '1' : '0');
+    },
+
+    toggleIncident(incident) {
+      this.incidentFilter = this.incidentFilter === incident.key ? '' : incident.key;
+      this.renderLimit = ROW_BATCH;
+    },
+
+    riskName(riskId) {
+      return RISK_LABELS[riskId] || 'Risk';
+    },
+
+    incidentWhen(incident) {
+      const from = this.formatTime(incident.firstAt).slice(0, 8);
+      const to = this.formatTime(incident.lastAt).slice(0, 8);
+      return from === to ? from : `${from} to ${to}`;
+    },
+
+    rowKeydown(event, log) {
+      if (event.target !== event.currentTarget) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        log.expanded = !log.expanded;
+      } else if (event.key === 't' && log.transactionId) {
+        event.preventDefault();
+        this.traceTransaction(log);
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const group = event.currentTarget.parentElement;
+        const next = event.key === 'ArrowDown' ? group.nextElementSibling : group.previousElementSibling;
+        const row = next && next.querySelector('.log-row');
+        if (row) { event.preventDefault(); row.focus(); }
+      }
+    },
+
+    // The risk rail: where flagged and AI agent entries sit in the list.
+    get railMarks() {
+      return buildRailMarks(this.filteredLogs);
+    },
+
+    railTitle(mark) {
+      const what = mark.kind === 'ai' ? 'AI agent' : mark.kind + ' risk';
+      return mark.count > 1 ? `${mark.count} entries here, most serious: ${what}` : `Go to this entry: ${what}`;
+    },
+
+    jumpToLog(id) {
+      // The row may be further down than has been drawn yet.
+      const index = this.filteredLogs.findIndex(log => log.id === id);
+      if (index < 0) return;
+      if (index >= this.renderLimit) this.renderLimit = index + ROW_BATCH;
+      this.autoScroll = false;
+      this.$nextTick(() => {
+        const row = this.$refs.logContainer && this.$refs.logContainer.querySelector(`[data-log-id="${Number(id)}"]`);
+        if (!row) return;
+        row.scrollIntoView({ block: 'center' });
+        row.focus({ preventScroll: true });
+      });
+    },
+
+    get activeFilterCount() {
+      return [
+        this.logLevelFilter !== 'ALL', this.riskFilter !== 'ALL', this.actorFilter !== 'ALL',
+        this.textSearch, this.transactionIdFilter, this.trackingIdFilter, this.incidentFilter
+      ].filter(Boolean).length;
+    },
+
+    clearFilters() {
+      this.logLevelFilter = 'ALL';
+      this.riskFilter = 'ALL';
+      this.actorFilter = 'ALL';
+      this.textSearch = '';
+      this.transactionIdFilter = '';
+      this.trackingIdFilter = '';
+      this.incidentFilter = '';
+    },
+
+    // Full view of one entry: every field and the whole payload.
+    openInspector(log) {
+      this._inspectorReturnFocus = document.activeElement;
+      this.inspected = log;
+      this.$nextTick(() => this.$refs.inspectorClose && this.$refs.inspectorClose.focus());
+    },
+
+    closeInspector() {
+      this.inspected = null;
+      if (this._inspectorReturnFocus && this._inspectorReturnFocus.focus) this._inspectorReturnFocus.focus();
+      this._inspectorReturnFocus = null;
+    },
+
+    traceFromInspector() {
+      const log = this.inspected;
+      this.inspected = null;
+      this._inspectorReturnFocus = null;
+      this.traceTransaction(log);
     },
 
     // Noise category helpers
@@ -287,6 +565,15 @@ document.addEventListener('alpine:init', () => {
         result = result.filter(l => l.actor && l.actor.kind === 'ai-agent');
       } else if (this.actorFilter === 'AUTOMATION') {
         result = result.filter(l => l.actor && l.actor.kind === 'automation');
+      }
+
+      // One incident: the rows that make it up
+      if (this.incidentFilter) {
+        const incident = this.incidents.find(item => item.key === this.incidentFilter);
+        if (incident) {
+          const ids = new Set(incident.rowIds);
+          result = result.filter(l => ids.has(l.id));
+        }
       }
 
       // Session filter: rows that share a tracking ID
@@ -454,6 +741,8 @@ document.addEventListener('alpine:init', () => {
     clearLogs() {
       this.logs = [];
       this._logIdCounter = 0;
+      this.renderLimit = ROW_BATCH;
+      this.incidentFilter = '';
     },
 
     resumeAutoScroll() {
@@ -469,6 +758,13 @@ document.addEventListener('alpine:init', () => {
       const atTop = el.scrollTop < 50;
       if (!atTop && this.autoScroll) {
         this.autoScroll = false;
+      }
+      // Draw the next batch shortly before the end is reached; back at the
+      // top, go back to one batch.
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 800 && this.renderLimit < this.filteredLogs.length) {
+        this.showMoreRows();
+      } else if (atTop && this.renderLimit > ROW_BATCH) {
+        this.renderLimit = ROW_BATCH;
       }
     },
 
@@ -568,6 +864,7 @@ document.addEventListener('alpine:init', () => {
           endTime: datetimeLocalToISO(this.historyEnd),
           transactionId: this.historyTxnId || undefined,
           queryFilter: this.historyQueryFilter || undefined,
+          enabledNoiseCategories: this.enabledNoiseCategories,
           cookie: cookie || undefined
         })
       });
@@ -712,17 +1009,17 @@ document.addEventListener('alpine:init', () => {
     async traceTransaction(log) {
       const id = log.traceId || log.transactionId;
       if (!id) return;
-      this.transactionIdFilter = id;
+      // The list is left as it is, with this request's rows highlighted, so
+      // the next request is one click away.
       this.historyTxnId = id;
 
-      const trace = this._traceFromBuffer(id);
+      const trace = { ...this._traceFromBuffer(id), origin: log };
       const isCurrent = () => this.trace && this.trace.request === trace.request;
       this._traceReturnFocus = document.activeElement;
       this.trace = trace;
       this.traceError = '';
       this.showTrace = true;
       this.traceLoading = true;
-      this.$nextTick(() => this.$refs.traceClose && this.$refs.traceClose.focus());
 
       // A request lasts seconds, so an hour either side of the clicked event is ample.
       const clicked = Date.parse(log.timestamp);
@@ -746,7 +1043,7 @@ document.addEventListener('alpine:init', () => {
         } else if (data.events.length >= trace.events.length) {
           // Stored logs lag the live tail by a few seconds; never replace what
           // is on screen with a less complete answer.
-          this.trace = { ...this._keepListRisks(data, trace), request: trace.request, complete: true };
+          this.trace = { ...this._keepListRisks(data, trace), request: trace.request, origin: log, scope: 'request', complete: true };
         }
       } catch (e) {
         if (isCurrent()) this.traceError = 'Network error: ' + e.message;
@@ -770,7 +1067,92 @@ document.addEventListener('alpine:init', () => {
       }
       // `request` identifies this opening of the panel, so a slow answer for an
       // earlier one is never applied to a later one.
-      return { traceId: id, request: ++this._traceRequestCounter, events, summary: null, truncated: false, complete: false };
+      return { traceId: id, scope: 'request', request: ++this._traceRequestCounter, events, steps: [], requests: [], summary: null, truncated: false, complete: false };
+    },
+
+    // A login is several requests, one per screen. Show them as one journey,
+    // found by the tracking ID of the authentication session they share.
+    async showJourney() {
+      const current = this.trace;
+      const trackingId = current && current.summary && current.summary.journeyTrackingId;
+      if (!trackingId) return;
+      const request = ++this._traceRequestCounter;
+      current.request = request;
+      const isCurrent = () => this.trace && this.trace.request === request;
+      this.traceError = '';
+      this.traceLoading = true;
+
+      const first = current.events.length > 0 ? Date.parse(current.events[0].timestamp) : NaN;
+      const centre = Number.isNaN(first) ? Date.now() : first;
+      const hour = 60 * 60 * 1000;
+      try {
+        const res = await fetch('/api/logs/journey', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: this.selectedTenantId,
+            trackingId,
+            beginTime: new Date(centre - hour).toISOString(),
+            endTime: new Date(Math.min(centre + hour, Date.now())).toISOString()
+          })
+        });
+        const data = await res.json();
+        if (!isCurrent()) return;
+        if (data.error) {
+          this.traceError = data.error;
+        } else {
+          this.trace = {
+            ...data,
+            traceId: trackingId, scope: 'journey', request, origin: current.origin, complete: true,
+            events: data.events.map(event => ({ ...event, expanded: false }))
+          };
+        }
+      } catch (e) {
+        if (isCurrent()) this.traceError = 'Network error: ' + e.message;
+      } finally {
+        if (isCurrent()) this.traceLoading = false;
+      }
+    },
+
+    showRequestOnly() {
+      if (this.trace && this.trace.origin) this.traceTransaction(this.trace.origin);
+    },
+
+    // Steps of the journey, with a line wherever the person was shown a
+    // screen and how long they took on it.
+    get journeyStepRows() {
+      const trace = this.trace;
+      if (!trace || !trace.steps) return [];
+      const waited = new Map((trace.requests || []).map(request => [request.traceId, request.waitedMs]));
+      const rows = [];
+      let number = 0;
+      let previous = null;
+      for (const step of trace.steps) {
+        if (previous !== null && step.requestId !== previous && waited.get(step.requestId) != null) {
+          rows.push({ pause: true, text: `${this.formatDuration(waited.get(step.requestId))} on this screen before continuing` });
+        }
+        previous = step.requestId;
+        rows.push({ ...step, number: step.final ? '' : ++number });
+      }
+      return rows;
+    },
+
+    stepOutcomeClass(step) {
+      if (!step.final) return 'mark-plain';
+      const outcome = String(step.outcome).toUpperCase();
+      if (outcome === 'FAILED') return 'mark-high';
+      return outcome === 'SUCCESSFUL' || outcome === 'SUCCESS' ? 'mark-ok' : 'mark-plain';
+    },
+
+    // In a journey, the line that opens each request on the timeline.
+    requestHeading(event, index) {
+      const trace = this.trace;
+      if (!trace || trace.scope !== 'journey' || event.requestIndex === null || event.requestIndex === undefined) return '';
+      if (index > 0 && trace.events[index - 1].requestIndex === event.requestIndex) return '';
+      const request = trace.requests[event.requestIndex];
+      if (!request) return '';
+      const wait = request.waitedMs != null ? `, ${this.formatDuration(request.waitedMs)} after the one before` : '';
+      return `Request ${request.index + 1} of ${trace.requests.length}${wait}`;
     },
 
     // The tenant's trace only knows this one request. Risks that come from a
@@ -796,6 +1178,7 @@ document.addEventListener('alpine:init', () => {
       this.showTrace = false;
       this.trace = null;
       this.traceLoading = false;
+      this.traceMaximised = false;
       if (this._traceReturnFocus && this._traceReturnFocus.focus) this._traceReturnFocus.focus();
       this._traceReturnFocus = null;
     },
@@ -819,13 +1202,28 @@ document.addEventListener('alpine:init', () => {
       return Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
     },
 
-    // Where an event sits along the request, as CSS for its timeline marker.
-    traceMarkerStyle(event) {
+    // The stretch of the request an event closes: from the previous event to
+    // this one, as CSS for its bar on the timeline.
+    traceBarStyle(event) {
       const duration = this.trace && this.trace.events.length > 0
         ? this.trace.events[this.trace.events.length - 1].offsetMs
         : 0;
-      const percent = duration > 0 && event.offsetMs !== null ? (event.offsetMs / duration) * 100 : 0;
-      return { left: Math.min(Math.max(percent, 0), 100) + '%' };
+      if (!(duration > 0) || event.offsetMs === null || event.offsetMs === undefined) return { left: '0%', width: '0%' };
+      const percent = (ms) => Math.min(Math.max((ms / duration) * 100, 0), 100);
+      const start = percent(event.offsetMs - (event.stepMs || 0));
+      return { left: start + '%', width: (percent(event.offsetMs) - start) + '%' };
+    },
+
+    // The event that took longest to arrive after the one before it.
+    get slowestTraceStep() {
+      const events = this.trace ? this.trace.events : [];
+      let slowest = -1;
+      events.forEach((event, index) => {
+        // Between two requests of a journey the wait is the person, not the tenant.
+        if (this.requestHeading(event, index)) return;
+        if (index > 0 && event.stepMs > 0 && (slowest < 0 || event.stepMs > events[slowest].stepMs)) slowest = index;
+      });
+      return events.length > 2 ? slowest : -1;
     },
 
     copyText(text) {
@@ -855,6 +1253,14 @@ document.addEventListener('alpine:init', () => {
         this.showHistory = !this.showHistory;
       }
       if (event.key === 'Escape') {
+        if (this.inspected) { this.closeInspector(); return; }
+        if (this.showSettings || this.showHistory || this.showExport || this.showNoiseDropdown) {
+          this.showSettings = false;
+          this.showHistory = false;
+          this.showExport = false;
+          this.showNoiseDropdown = false;
+          return;
+        }
         if (this.showTrace) { this.closeTrace(); return; }
         this.showSettings = false;
         this.showHistory = false;
@@ -869,7 +1275,10 @@ document.addEventListener('alpine:init', () => {
 
     // Re-export utility functions for Alpine template access
     formatTime,
+    formatDateTime,
     formatSource,
+    shortSource,
+    shortLogger,
     syntaxHighlight,
     toDatetimeLocal,
     datetimeLocalToISO

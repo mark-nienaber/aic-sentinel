@@ -25,3 +25,15 @@ function formatSource(source) {
   if (!source) return '?';
   return source.replace('am-', 'AM ').replace('idm-', 'IDM ').replace('ctsstore', 'CTS').replace('userstore', 'USR');
 }
+
+/**
+ * Short source name for a log row: am-authentication -> "AM auth"
+ */
+function shortSource(source) {
+  if (!source) return '?';
+  if (source === 'environment-access') return 'Environment';
+  const [family, ...rest] = source.split('-');
+  const part = rest.join(' ').replace('authentication', 'auth');
+  const name = ['am', 'idm', 'esv'].includes(family) ? family.toUpperCase() : family.charAt(0).toUpperCase() + family.slice(1);
+  return part && part !== 'everything' ? name + ' ' + part : name;
+}

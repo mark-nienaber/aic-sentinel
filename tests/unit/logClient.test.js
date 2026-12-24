@@ -234,3 +234,26 @@ test('a rate limit with no usable headers waits a full minute', async () => {
   const error = await failure(withTenant(respond(429, {}), (client) => client.tail('am-everything')));
   assert.equal(error.retryAfter, 60);
 });
+
+test('requests name the viewer, so its own log requests can be told apart in the audit log', async () => {
+  let userAgent;
+  await withTenant((req, res) => { userAgent = req.headers['user-agent']; respond(200, { result: [] })(req, res); },
+    (client) => client.tail('am-everything', null));
+
+  assert.equal(userAgent, 'aic-sentinel');
+});
+
+test('a journey is searched by its tracking ID and by the requests that belong to it', async () => {
+  const byTracking = await queryUrl({ trackingId: '6e937e64-7fec-4a38-afaa-8321d91728f5-381079' });
+  const byRequests = await queryUrl({ transactionIds: ['abc-request-1/0/0', 'abc-request-2', 'abc-request-1'] });
+
+  assert.equal(byTracking.searchParams.get('_queryFilter'), '/payload/trackingIds eq "6e937e64-7fec-4a38-afaa-8321d91728f5-381079"');
+  assert.equal(byRequests.searchParams.get('_queryFilter'),
+    '/payload/transactionId co "abc-request-1" or /payload/transactionId co "abc-request-2"');
+});
+
+test('a tracking ID that could break out of the filter is refused', async () => {
+  const error = await failure(queryUrl({ trackingId: 'x" or /payload co "' }));
+
+  assert.equal(error.kind, 'bad_request');
+});

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeLogEntry, createNoiseFilter, traceIdOf } = require('../../src/logs/logEntries');
+const { normalizeLogEntry, createNoiseFilter, traceIdOf, principalOf } = require('../../src/logs/logEntries');
 
 const message = (payload) => normalizeLogEntry({ payload }).message;
 
@@ -160,4 +160,63 @@ test('the shipped categories are used by default', () => {
   const isNoise = createNoiseFilter([category.id]);
 
   assert.equal(isNoise({ payload: { logger: category.loggers[0] } }), true);
+});
+
+test('a lowercase severity is shown as an uppercase level, like every other source', () => {
+  const row = normalizeLogEntry({
+    timestamp: '2026-12-24T00:00:00Z', source: 'environment-access', type: 'application/json',
+    payload: { severity: 'info', eventName: 'ENVIRONMENT-ACCESS-OUTCOME', transactionId: 'env-1/0' }
+  });
+
+  assert.equal(row.level, 'INFO');
+});
+
+test('the viewer\'s own requests to the log API are noise; anyone else\'s are not', () => {
+  const isNoise = createNoiseFilter(['own'], [{ id: 'own', loggers: [], logRequestUserAgents: ['aic-sentinel'] }]);
+  const logRequest = (userAgent) => ({
+    type: 'application/json', source: 'log-access',
+    payload: { eventName: 'LOG-ACCESS-OUTCOME', http: { request: { headers: userAgent ? { 'user-agent': [userAgent] } : {} } } }
+  });
+
+  assert.equal(isNoise(logRequest('aic-sentinel')), true);
+  assert.equal(isNoise(logRequest('python-requests/2.32.5')), false);
+  assert.equal(isNoise(logRequest(null)), false);
+});
+
+// ── IDM reconciliation, as the tenant logs it ───────────────────────────
+const recon = (payload) => normalizeLogEntry({
+  timestamp: '2026-12-24T04:42:26Z', source: 'idm-recon', type: 'application/json',
+  payload: { eventName: 'recon', level: 'INFO', mapping: 'systemCsv_managedUser', userId: 'admin-1', ...payload }
+}).message;
+
+test('a recon entry says what was compared, what was found and what was done', () => {
+  assert.equal(recon({
+    entryType: 'entry', reconciling: 'source', situation: 'CONFIRMED', action: 'IGNORE', status: 'SUCCESS',
+    sourceObjectId: 'system/csv/account/100', targetObjectId: 'managed/alpha_user/abc'
+  }), 'recon | SUCCESS | CONFIRMED -> IGNORE | system/csv/account/100 => managed/alpha_user/abc | systemCsv_managedUser');
+});
+
+test('a recon entry with only one side names that side, and a failure carries its reason', () => {
+  assert.equal(recon({ entryType: 'entry', reconciling: 'target', situation: 'UNASSIGNED', action: 'IGNORE', status: 'SUCCESS', targetObjectId: 'managed/alpha_user/abc' }),
+    'recon | SUCCESS | UNASSIGNED -> IGNORE | managed/alpha_user/abc | systemCsv_managedUser');
+  assert.equal(recon({ entryType: 'entry', situation: 'ABSENT', action: 'CREATE', status: 'FAILURE', sourceObjectId: 'system/csv/account/9', exception: 'Policy validation failed' }),
+    'recon | FAILURE | ABSENT -> CREATE | system/csv/account/9 | systemCsv_managedUser | Policy validation failed');
+});
+
+test('a recon starts with its mapping and who ran it, and ends with the counts that are not zero', () => {
+  assert.equal(recon({ entryType: 'start', message: 'Reconciliation initiated by admin-1' }), 'recon started | systemCsv_managedUser | by admin-1');
+  assert.equal(recon({
+    entryType: 'summary', status: 'SUCCESS', message: 'ABSENT: 0 UNASSIGNED: 10 CONFIRMED: 4 FOUND: 0 ', messageDetail: { duration: 1038 }
+  }), 'recon finished | SUCCESS | UNASSIGNED 10, CONFIRMED 4 | systemCsv_managedUser | 1038ms');
+});
+
+test('a plain text line that starts with its level is given that level', () => {
+  const level = (payload) => normalizeLogEntry({ timestamp: '', source: 'idm-core', type: 'text/plain', payload }).level;
+  assert.equal(level('SEVERE: Connector failed'), 'SEVERE');
+  assert.equal(level('WARNING: slow query'), 'WARNING');
+  assert.equal(level('Information: nothing'), '');
+});
+
+test('a username is shown without the spaces typed around it', () => {
+  assert.equal(principalOf({ principal: [' jane.doe '] }), 'jane.doe');
 });

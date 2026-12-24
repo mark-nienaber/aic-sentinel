@@ -43,5 +43,12 @@
     {"name": "Selenium", "userAgent": "selenium"},
     {"name": "PhantomJS", "userAgent": "PhantomJS"}
   ],
-  "suspectClientIdPattern": "(^|[-_.])(ai|mcp|llm|gpt|claude|copilot|assistant)([-_.]|$)"
+  "suspectClientIdPattern": "(^|[-_.])(ai|mcp|llm|gpt|claude|copilot|assistant)([-_.]|$)",
+  "platformServices": {
+    "comment": "Clients and hosts Advanced Identity Cloud uses for its own plumbing. Their calls are not labelled as automation, and their logins are not administrator logins. Observed on a live tenant; extend as needed.",
+    "clientIdPattern": "(-resource-server$|^idm-provisioning$|^org-[a-z0-9-]+-client$)",
+    "hosts": [
+      "am.fr-platform"
+    ]
+  }
 }

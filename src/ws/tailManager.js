@@ -1,3 +1,4 @@
+const { createHash } = require('crypto');
 const RateLimiter = require('../api/rateLimiter');
 const { normalizeLogEntry, createNoiseFilter } = require('../logs/logEntries');
 const { createSignalDetector } = require('../logs/signals');
@@ -7,7 +8,12 @@ const DEFAULT_SOURCES = ['am-everything', 'idm-everything'];
 const DEFAULT_POLL_SECONDS = 10;
 const MIN_POLL_SECONDS = 2;
 const MAX_POLL_SECONDS = 300;
+const MAX_DELIVERED_KEYS = 10_000; // ten full pages
 const CREDENTIAL_FIELDS = ['apiKey', 'apiSecret', 'origin', 'customHeaders'];
+
+function entryKey(raw) {
+  return createHash('sha1').update(JSON.stringify(raw)).digest('base64');
+}
 
 function pollMilliseconds(seconds) {
   const value = Number(seconds);
@@ -58,7 +64,7 @@ class TailManager {
     this._pollTimer = null;
     this._abortController = null;
     this._cookie = null;
-    this._lastEntryKey = null;
+    this._delivered = new Set();
     this._sources = sourceList();
     this._pollFrequency = DEFAULT_POLL_SECONDS * 1000;
     this._stats = { pollCount: 0, consecutiveEmpties: 0, errors: 0, lastDurationMs: 0, totalDurationMs: 0 };
@@ -98,7 +104,7 @@ class TailManager {
         this._pollFrequency = pollMilliseconds(msg.pollFrequency);
         this._sources = sourceList(msg.sources);
         this._cookie = null;
-        this._lastEntryKey = null;
+        this._delivered = new Set();
         this._signals = createSignalDetector(this._signalOptions);
         this._startPolling();
         break;
@@ -253,16 +259,20 @@ class TailManager {
   }
 
   /**
-   * AIC's tail resumes from the last entry it returned, inclusive, so each
-   * page can begin with the entry that ended the previous one. Drop that one
-   * repeat so the browser never shows the same event twice.
+   * AIC's tail can send again what earlier polls already returned: the entry
+   * that ended the last page, or, after an empty page, several entries. Drop
+   * whatever an earlier poll delivered so no event is shown or counted twice.
+   * Identical entries inside one page are kept; those are separate lines.
    */
   _newEntries(rawEntries) {
-    const entries = Array.isArray(rawEntries) ? rawEntries : [];
-    if (entries.length === 0) return entries;
-    const repeated = this._lastEntryKey !== null && JSON.stringify(entries[0]) === this._lastEntryKey;
-    this._lastEntryKey = JSON.stringify(entries[entries.length - 1]);
-    return repeated ? entries.slice(1) : entries;
+    const keyed = (Array.isArray(rawEntries) ? rawEntries : []).map((raw) => ({ raw, key: entryKey(raw) }));
+    const fresh = keyed.filter(({ key }) => !this._delivered.has(key));
+    for (const { key } of keyed) {
+      this._delivered.delete(key); // re-inserting makes it the most recent
+      this._delivered.add(key);
+    }
+    while (this._delivered.size > MAX_DELIVERED_KEYS) this._delivered.delete(this._delivered.values().next().value);
+    return fresh.map(({ raw }) => raw);
   }
 
   /**
@@ -271,10 +281,13 @@ class TailManager {
    * entry is then hidden unless it carries a risk.
    */
   _rows(rawEntries) {
+    const entries = rawEntries
+      .map((raw) => ({ raw, normalized: normalizeLogEntry(raw) }))
+      .filter((entry) => entry.normalized);
+    this._signals.observe(entries.map((entry) => entry.normalized));
+
     const rows = [];
-    for (const raw of rawEntries) {
-      const normalized = normalizeLogEntry(raw);
-      if (!normalized) continue;
+    for (const { raw, normalized } of entries) {
       const row = this._signals.annotate(normalized);
       if (row.risks.length === 0 && this._isNoise(raw)) continue;
       rows.push(row);

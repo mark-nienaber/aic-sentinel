@@ -39,7 +39,7 @@ test('a failed login is a low risk that names the user and, when known, the addr
 
   const annotated = detector.annotate(row(login('jane.doe', 'FAILED', { transactionId: 'txn-1/1' })));
 
-  assert.deepEqual(annotated.risks, [{ id: 'failed-login', severity: 'low', reason: 'Failed login for jane.doe from 203.0.113.9' }]);
+  assert.deepEqual(annotated.risks, [{ id: 'failed-login', severity: 'low', reason: 'Failed login for jane.doe from 203.0.113.9', subject: 'jane.doe' }]);
 });
 
 test('repeated failed logins for one user become a high brute-force risk', () => {
@@ -89,7 +89,7 @@ test('one address failing logins for many users is a high password-spray risk', 
 test('a tenant administrator login in the root realm is a medium risk', () => {
   const annotated = createSignalDetector().annotate(row(login('amadmin', 'SUCCESSFUL', { realm: '/' })));
 
-  assert.deepEqual(annotated.risks, [{ id: 'admin-login', severity: 'medium', reason: 'Login in the root realm, where tenant administrators sign in: amadmin' }]);
+  assert.deepEqual(annotated.risks, [{ id: 'admin-login', severity: 'medium', reason: 'Login in the root realm, where tenant administrators sign in: amadmin', subject: 'amadmin' }]);
 });
 
 test('one login attempt logged as two outcome events counts as one failure', () => {
@@ -133,7 +133,7 @@ test('a configuration change is a medium risk that says what changed and who did
   }, { source: 'am-config' }));
 
   assert.deepEqual(annotated.risks, [{
-    id: 'config-change', severity: 'medium', reason: 'Configuration create: ou=OAuth2Client,ou=services by admin.user'
+    id: 'config-change', severity: 'medium', reason: 'Configuration create: ou=OAuth2Client,ou=services by admin.user', subject: 'admin.user'
   }]);
 });
 
@@ -150,7 +150,7 @@ test('changing a secret or promoting is a high risk; reading them is not', () =>
 
   assert.deepEqual(changed.risks, [{
     id: 'environment-change', severity: 'high',
-    reason: 'Secret or variable changed: PUT /environment/secrets/esv-db-password by admin.user'
+    reason: 'Secret or variable changed: PUT /environment/secrets/esv-db-password by admin.user', subject: 'admin.user'
   }]);
   assert.deepEqual(read.risks, []);
   assert.deepEqual(logRead.risks, [], 'Sentinel reading logs is not a risk');
@@ -285,4 +285,109 @@ test('plaintext rows and rows without timestamps are annotated without error', (
 
   assert.deepEqual(annotated.risks, []);
   assert.equal(annotated.actor, null);
+});
+
+// ── Shapes below were observed on a live tenant ─────────────────────────
+const UA = (value) => ({ 'user-agent': [value] });
+const clientLogin = (clientId, transactionId) => ({
+  eventName: 'AM-LOGIN-COMPLETED', topic: 'authentication', component: 'Authentication', realm: '/', result: 'SUCCESSFUL',
+  principal: [clientId], userId: `id=${clientId},ou=agent,ou=am-config`, transactionId,
+  entries: [{ moduleId: 'Application', info: { authIndex: 'module_instance', authIndexValue: 'Application', authLevel: '0', ipAddress: '136.67.54.88' } }]
+});
+const call = (transactionId, userAgent, extra = {}) => ({
+  eventName: 'AM-ACCESS-ATTEMPT', topic: 'access', component: 'OAuth', client: { ip: '136.67.54.88' }, transactionId,
+  http: { request: { method: 'POST', path: 'https://tenant.forgeblocks.com/am/oauth2/introspect', headers: UA(userAgent) } }, ...extra
+});
+
+test('an OAuth client authenticating in the root realm is not an administrator login', () => {
+  const annotated = createSignalDetector().annotate(row(clientLogin('openidm-resource-server', 'svc-1/0/0')));
+
+  assert.deepEqual(annotated.risks, []);
+});
+
+test('a journey login in the root realm is still an administrator login', () => {
+  const annotated = createSignalDetector().annotate(row(login('admin@example.com', 'SUCCESSFUL', {
+    realm: '/', entries: [{ info: { authLevel: '0', ipAddress: '203.0.113.9', treeName: 'FRLogin' } }]
+  })));
+
+  assert.deepEqual(ids(annotated), ['admin-login']);
+});
+
+test('calls made by the platform\'s own services are not labelled as automation', () => {
+  const detector = createSignalDetector();
+  const rows = [
+    row(call('svc-2/0/0', 'Java/21.0.13.1'), { source: 'am-access' }),
+    row(clientLogin('auto-analytics-resource-server', 'svc-2/0/0')),
+    row(call('svc-2/0/0', 'Java/21.0.13.1', { eventName: 'AM-ACCESS-OUTCOME', userId: 'id=auto-analytics-resource-server,ou=agent,ou=am-config' }), { source: 'am-access' })
+  ];
+  detector.observe(rows);
+
+  assert.deepEqual(rows.map((entry) => detector.annotate(entry).actor), [null, null, null]);
+});
+
+test('a call to the platform\'s internal address is not labelled as automation', () => {
+  const annotated = createSignalDetector().annotate(row(call('svc-3/0', 'Go-http-client/1.1', {
+    http: { request: { method: 'GET', path: 'https://am.fr-platform/am/oauth2/realms/root/.well-known/openid-configuration', headers: UA('Go-http-client/1.1') } }
+  }), { source: 'am-access' }));
+
+  assert.equal(annotated.actor, null);
+});
+
+test('a script calling the tenant is still labelled when the platform makes calls on its behalf', () => {
+  const detector = createSignalDetector();
+  const rows = [
+    row(call('req-20/0/0', 'python-requests/2.32.3'), { source: 'am-access' }),
+    row(call('req-20/0/0/4/0', 'Go-http-client/1.1'), { source: 'am-access' }),
+    row(clientLogin('org-environment-resource-server', 'req-20/0/0/4/0'))
+  ];
+  detector.observe(rows);
+  const [script, platformCall, platformLogin] = rows.map((entry) => detector.annotate(entry));
+
+  assert.equal(script.actor.name, 'Python requests');
+  assert.deepEqual([platformCall.actor.name, platformCall.actor.inherited], ['Python requests', true]);
+  assert.equal(platformLogin.actor.name, 'Python requests');
+});
+
+test('a person\'s request does not inherit the actor of a call made further down the chain', () => {
+  const detector = createSignalDetector();
+  detector.annotate(row(call('req-21/0/0/7/0', 'curl/8.4.0'), { source: 'am-access' }));
+
+  const outer = detector.annotate(row(call('req-21/0/0', 'Mozilla/5.0 (Macintosh) Firefox/163.0'), { source: 'am-access' }));
+
+  assert.equal(outer.actor, null);
+});
+
+test('a login event names the address it came from, so failures are counted per address', () => {
+  const detector = createSignalDetector();
+  let last;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    last = detector.annotate(row(login(`user-${attempt % 4}`, 'FAILED', {
+      transactionId: `addr-${attempt}/0/0`, entries: [{ info: { ipAddress: '198.51.100.20', treeName: 'Login' } }]
+    })));
+  }
+
+  assert.match(last.risks.find((risk) => risk.id === 'brute-force').reason, /10 failed logins from 198\.51\.100\.20/);
+});
+
+// ── A shared address ────────────────────────────────────────────────────
+const failedFrom = (detector, user, n) => detector.annotate(row(login(user, 'FAILED', {
+  transactionId: `shared-${n}/0/0`, entries: [{ info: { ipAddress: '198.51.100.30', treeName: 'Login' } }]
+})));
+const severityOf = (annotated, id) => annotated.risks.find((risk) => risk.id === id)?.severity;
+
+test('a password spray is raised once; failures that follow belong to it without each being high', () => {
+  const detector = createSignalDetector();
+  const results = Array.from({ length: 7 }, (_unused, n) => failedFrom(detector, `person-${n}`, n));
+
+  assert.deepEqual(results.map((result) => severityOf(result, 'password-spray')),
+    [undefined, undefined, undefined, undefined, 'high', 'low', 'low']);
+  assert.equal(ids(results[6])[0], 'failed-login', 'the row itself reads as a failed login');
+});
+
+test('a password spray that doubles in size is raised again', () => {
+  const detector = createSignalDetector();
+  const results = Array.from({ length: 10 }, (_unused, n) => failedFrom(detector, `grow-${n}`, `g${n}`));
+
+  assert.equal(severityOf(results[8], 'password-spray'), 'low');
+  assert.equal(severityOf(results[9], 'password-spray'), 'high');
 });

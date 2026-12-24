@@ -1,7 +1,7 @@
 const express = require('express');
-const { normalizeLogEntry } = require('../logs/logEntries');
+const { normalizeLogEntry, createNoiseFilter } = require('../logs/logEntries');
 const { createSignalDetector } = require('../logs/signals');
-const { traceTransaction } = require('../logs/trace');
+const { traceTransaction, traceJourney } = require('../logs/trace');
 const sources = require('../data/sources.json');
 const categories = require('../data/categories.json');
 
@@ -13,6 +13,7 @@ const FORBIDDEN_CREDENTIAL_FIELDS = ['apiSecret', 'apiKey', 'origin', 'customHea
  */
 function annotateInTimeOrder(rows, detector) {
   const annotated = new Array(rows.length);
+  detector.observe(rows);
   rows
     .map((row, index) => ({ index, time: Date.parse(row.timestamp) || 0 }))
     .sort((a, b) => a.time - b.time || a.index - b.index)
@@ -20,8 +21,29 @@ function annotateInTimeOrder(rows, detector) {
   return annotated;
 }
 
+const MAX_SEARCHES_REMEMBERED = 20;
+
+/**
+ * One signal detector per history search, kept across its pages. A pattern
+ * such as a slow brute force is then seen whole however many times "load
+ * more" is pressed. A search without a cookie is a new search.
+ */
+function createSearchDetectors(signals) {
+  const detectors = new Map();
+  return (search, isFirstPage) => {
+    const key = JSON.stringify(search);
+    let detector = isFirstPage ? null : detectors.get(key);
+    if (!detector) detector = createSignalDetector(signals);
+    detectors.delete(key);
+    detectors.set(key, detector); // most recently used last
+    if (detectors.size > MAX_SEARCHES_REMEMBERED) detectors.delete(detectors.keys().next().value);
+    return detector;
+  };
+}
+
 function createRouter({ savedTenants, signals = {} }) {
   const router = express.Router();
+  const detectorForSearch = createSearchDetectors(signals);
 
   router.get('/config', (_req, res) => {
     res.json({
@@ -42,7 +64,7 @@ function createRouter({ savedTenants, signals = {} }) {
       return res.status(400).json({ error: 'Browser credentials and custom headers are not accepted' });
     }
 
-    const { tenantId, source, beginTime, endTime, transactionId, queryFilter, cookie } = body;
+    const { tenantId, source, beginTime, endTime, transactionId, queryFilter, cookie, enabledNoiseCategories } = body;
     if (!tenantId) return res.status(400).json({ error: 'Missing tenantId' });
     if (!source) return res.status(400).json({ error: 'Missing source' });
 
@@ -51,8 +73,15 @@ function createRouter({ savedTenants, signals = {} }) {
       client = await savedTenants.openClient(tenantId);
       const response = await client.query({ source, beginTime, endTime, transactionId, queryFilter, cookie });
       const data = response.data || {};
-      const rows = (Array.isArray(data.result) ? data.result : []).map(normalizeLogEntry).filter(Boolean);
-      res.json({ ...data, result: annotateInTimeOrder(rows, createSignalDetector(signals)) });
+      const entries = (Array.isArray(data.result) ? data.result : [])
+        .map((raw) => ({ raw, row: normalizeLogEntry(raw) }))
+        .filter((entry) => entry.row);
+      const detector = detectorForSearch([tenantId, source, beginTime, endTime, transactionId, queryFilter], !cookie);
+      const annotated = annotateInTimeOrder(entries.map((entry) => entry.row), detector);
+      // Noise is hidden as in the live tail: unless the row carries a risk.
+      const isNoise = createNoiseFilter(enabledNoiseCategories);
+      const result = annotated.filter((row, index) => row.risks.length > 0 || !isNoise(entries[index].raw));
+      res.json({ ...data, result, hiddenAsNoise: annotated.length - result.length });
     } catch (error) {
       res.status(400).json({ error: error.message || 'Search failed' });
     } finally {
@@ -79,6 +108,31 @@ function createRouter({ savedTenants, signals = {} }) {
       res.json(await traceTransaction(client, { transactionId, beginTime, endTime, signals }));
     } catch (error) {
       res.status(400).json({ error: error.message || 'Trace failed' });
+    } finally {
+      client?.destroy();
+    }
+  });
+
+  // A whole journey, by the tracking ID of its authentication session:
+  // { journeyId, events, steps, requests, summary, truncated } (see src/logs/trace.js).
+  router.post('/logs/journey', async (req, res) => {
+    const body = req.body || {};
+    if (FORBIDDEN_CREDENTIAL_FIELDS.some((field) => Object.hasOwn(body, field))) {
+      return res.status(400).json({ error: 'Browser credentials and custom headers are not accepted' });
+    }
+
+    const { tenantId, trackingId, beginTime, endTime } = body;
+    if (!tenantId) return res.status(400).json({ error: 'Missing tenantId' });
+    if (typeof trackingId !== 'string' || !trackingId.trim()) {
+      return res.status(400).json({ error: 'Missing trackingId' });
+    }
+
+    let client;
+    try {
+      client = await savedTenants.openClient(tenantId);
+      res.json(await traceJourney(client, { trackingId, beginTime, endTime, signals }));
+    } catch (error) {
+      res.status(400).json({ error: error.message || 'Journey trace failed' });
     } finally {
       client?.destroy();
     }

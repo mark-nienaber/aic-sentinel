@@ -28,7 +28,7 @@ function cleanPrincipal(dn) {
 function principalOf(payload) {
   const principal = payload?.principal || payload?.userId || payload?.runAs;
   const who = Array.isArray(principal) ? principal[0] : principal;
-  return who ? String(cleanPrincipal(who)) : '';
+  return who ? String(cleanPrincipal(who)).trim() : '';
 }
 
 function journeyNode(info) {
@@ -41,7 +41,49 @@ function journeyNode(info) {
   return parts.join(' > ');
 }
 
+const SYNC_EVENTS = new Set(['recon', 'sync']);
+
+/**
+ * An IDM reconciliation or sync event: what was compared, the situation found
+ * and the action taken. A recon logs a start, one entry per object, and a
+ * summary; the audit event itself only says "recon" and a status.
+ */
+function summarizeSync(payload) {
+  const name = payload.eventName;
+  const mapping = payload.mapping || '';
+  const detail = payload.exception || '';
+
+  if (payload.entryType === 'start') {
+    const who = principalOf(payload);
+    return [`${name} started`, mapping, who && `by ${who}`];
+  }
+  if (payload.entryType === 'summary') {
+    const counts = [...String(payload.message || '').matchAll(/([A-Z_]+): (\d+)/g)]
+      .filter(([, , count]) => Number(count) > 0)
+      .map(([, situation, count]) => `${situation} ${count}`);
+    const duration = payload.messageDetail?.duration;
+    return [`${name} finished`, payload.status, counts.join(', '), mapping, Number.isFinite(duration) && `${duration}ms`, detail];
+  }
+  return [
+    name,
+    payload.status,
+    [payload.situation, payload.action].filter(Boolean).join(' -> '),
+    [payload.sourceObjectId, payload.targetObjectId].filter(Boolean).join(' => '),
+    mapping,
+    detail || (payload.status === 'FAILURE' ? payload.message : '')
+  ];
+}
+
+// Java's logger puts the level at the start of a plain text line.
+function levelOfText(text) {
+  const match = /^(SEVERE|ERROR|WARNING|WARN|INFO|CONFIG|FINE|FINER|FINEST|DEBUG|TRACE):\s/.exec(String(text || ''));
+  return match ? match[1] : '';
+}
+
 function summarize(payload) {
+  if (SYNC_EVENTS.has(payload.eventName) && (payload.mapping || payload.situation)) {
+    return summarizeSync(payload).filter(Boolean).map(String).join(' | ');
+  }
   if (payload.message && !payload.entries && !payload.http) {
     return String(payload.message);
   }
@@ -116,7 +158,7 @@ function normalizeLogEntry(raw) {
     timestamp: raw.timestamp || payload.timestamp || '',
     source: raw.source || '',
     type: raw.type || '',
-    level: payload.level || payload.severity || '',
+    level: String(payload.level || payload.severity || (typeof raw.payload === 'string' ? levelOfText(raw.payload) : '')).toUpperCase(),
     logger: payload.logger || payload.eventName || payload.component || payload.topic || raw.type || '',
     transactionId,
     traceId: traceIdOf(transactionId),
@@ -141,14 +183,29 @@ function createNoiseFilter(enabledCategoryIds, categories = shippedCategories) {
     prefixes.push(...(category.prefixes || []));
   }
 
-  if (loggers.size === 0 && prefixes.length === 0) return () => false;
+  const userAgents = [];
+  for (const category of categories) {
+    if (enabled.has(category.id)) userAgents.push(...(category.logRequestUserAgents || []).map((agent) => agent.toLowerCase()));
+  }
+
+  if (loggers.size === 0 && prefixes.length === 0 && userAgents.length === 0) return () => false;
 
   return (raw) => {
     if (raw?.type === 'text/plain' && loggers.has('text/plain')) return true;
+    if (userAgents.length > 0 && isLogRequestBy(raw?.payload, userAgents)) return true;
     const logger = raw?.payload?.logger;
     if (typeof logger !== 'string') return false;
     return loggers.has(logger) || prefixes.some((prefix) => logger.startsWith(prefix));
   };
+}
+
+// A request to the tenant's log API made by one of the named clients. The
+// tenant audits those requests, so a log viewer sees itself reading logs.
+function isLogRequestBy(payload, userAgents) {
+  if (!payload || payload.eventName !== 'LOG-ACCESS-OUTCOME') return false;
+  const header = payload.http?.request?.headers?.['user-agent'];
+  const userAgent = String(Array.isArray(header) ? header[0] : header || '').toLowerCase();
+  return userAgents.some((agent) => userAgent.startsWith(agent));
 }
 
 module.exports = { normalizeLogEntry, createNoiseFilter, traceIdOf, principalOf };

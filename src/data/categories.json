@@ -1,6 +1,17 @@
 {
   "noiseCategories": [
     {
+      "id": "own-log-requests",
+      "name": "Sentinel's own log requests",
+      "description": "The tenant audits every request to its log API, including the ones this viewer makes to show you logs",
+      "noise": "high",
+      "defaultEnabled": true,
+      "loggers": [],
+      "logRequestUserAgents": [
+        "aic-sentinel"
+      ]
+    },
+    {
       "id": "session-tokens",
       "name": "Session & Token Management",
       "description": "Session lifecycle, CTS operations, token stores, bloom filters, SSO tokens",
@@ -75,7 +86,9 @@
         "com.iplanet.services.naming.WebtopNaming",
         "org.forgerock.openam.core.rest.IdentityResourceV2"
       ],
-      "prefixes": ["org.apache.http"]
+      "prefixes": [
+        "org.apache.http"
+      ]
     },
     {
       "id": "health-monitoring",
@@ -248,7 +261,9 @@
         "org.forgerock.util.i18n.PreferredLocales",
         "com.sun.identity.saml2.meta.SAML2MetaManager"
       ],
-      "prefixes": ["org.apache.xml.security"]
+      "prefixes": [
+        "org.apache.xml.security"
+      ]
     },
     {
       "id": "scripting-framework",

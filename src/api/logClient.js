@@ -8,6 +8,7 @@ const DEFAULT_RETRY_AFTER_SECONDS = 60; // the documented rate-limit window
 const MAX_QUERY_WINDOW_MS = 24 * 60 * 60 * 1000; // AIC: beginTime must be within 24h of endTime
 // Long enough that a "contains" search is specific; nothing that could end the quoted filter string.
 const TRACE_ID_PATTERN = /^[^"\\\u0000-\u001f]{8,200}$/;
+const USER_AGENT = 'aic-sentinel';
 
 /**
  * The one way a LogClient call fails.
@@ -77,6 +78,28 @@ function transactionFilter(transactionId) {
   return `/payload/transactionId co "${traceId}" or /payload co "${traceId}"`;
 }
 
+function assertFilterId(id, what) {
+  if (typeof id !== 'string' || !TRACE_ID_PATTERN.test(id)) {
+    throw new LogApiError({
+      kind: 'bad_request',
+      message: `${what} must be 8 to 200 characters and must not contain quotes or backslashes`
+    });
+  }
+}
+
+/** Filter matching every entry that carries a tracking ID (a session or token alias). */
+function trackingFilter(trackingId) {
+  assertFilterId(trackingId, 'Tracking ID');
+  return `/payload/trackingIds eq "${trackingId}"`;
+}
+
+/** Filter matching every entry of any of several requests. */
+function anyTransactionFilter(transactionIds) {
+  const ids = [...new Set(transactionIds.map(traceIdOf))];
+  ids.forEach((id) => assertFilterId(id, 'Transaction ID'));
+  return ids.map((id) => `/payload/transactionId co "${id}"`).join(' or ');
+}
+
 function assertQueryWindow(beginTime, endTime) {
   const end = endTime ? Date.parse(endTime) : Date.now();
   const begin = beginTime ? Date.parse(beginTime) : end;
@@ -142,7 +165,8 @@ class LogClient {
         port: url.port || 443,
         path: url.pathname + url.search,
         method: 'GET',
-        headers: { 'x-api-key': this.apiKey, 'x-api-secret': this.apiSecret },
+        // The tenant audits log requests too; naming ourselves lets the viewer hide its own.
+        headers: { 'x-api-key': this.apiKey, 'x-api-secret': this.apiSecret, 'user-agent': USER_AGENT },
         agent: this._agent,
         lookup: this.lookup
       }, (res) => {
@@ -224,13 +248,13 @@ class LogClient {
    * `transactionId` finds every entry of that request across the given sources,
    * with or without its "/N" event index. Rejects with LogApiError.
    */
-  async query({ source, beginTime, endTime, transactionId, queryFilter, cookie }) {
+  async query({ source, beginTime, endTime, transactionId, transactionIds, trackingId, queryFilter, cookie }) {
     assertQueryWindow(beginTime, endTime);
     let filter = queryFilter || '';
-    if (transactionId) {
-      const trace = transactionFilter(transactionId);
-      filter = filter ? `(${filter}) and (${trace})` : trace;
-    }
+    const narrow = (clause) => { filter = filter ? `(${filter}) and (${clause})` : clause; };
+    if (transactionId) narrow(transactionFilter(transactionId));
+    if (Array.isArray(transactionIds) && transactionIds.length > 0) narrow(anyTransactionFilter(transactionIds));
+    if (trackingId) narrow(trackingFilter(trackingId));
 
     const params = new URLSearchParams();
     params.set('source', source);
@@ -257,3 +281,4 @@ class LogClient {
 
 module.exports = LogClient;
 module.exports.LogApiError = LogApiError;
+module.exports.USER_AGENT = USER_AGENT;

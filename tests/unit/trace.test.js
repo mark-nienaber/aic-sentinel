@@ -63,7 +63,7 @@ test('the summary carries the request\'s actor and its risks, most severe first'
   assert.deepEqual([summary.actor.kind, summary.actor.name], ['automation', 'Python requests']);
   assert.equal(summary.actor.inherited, undefined);
   assert.equal(events[2].actor.inherited, true, 'later events inherit the actor');
-  assert.deepEqual(summary.risks, [{ id: 'failed-login', severity: 'low', reason: 'Failed login for jane.doe from 203.0.113.9' }]);
+  assert.deepEqual(summary.risks, [{ id: 'failed-login', severity: 'low', reason: 'Failed login for jane.doe from 203.0.113.9', subject: 'jane.doe' }]);
 });
 
 test('the summary reports the outer request, not a call it made along the way', () => {
@@ -144,4 +144,93 @@ test('a tenant failure while tracing is passed on unchanged', async () => {
     () => traceTransaction({ query: async () => { throw failure; } }, { transactionId: T }),
     (error) => error === failure
   );
+});
+
+// ── One request, exactly ────────────────────────────────────────────────
+test('a trace keeps to its own request when another request\'s ID starts the same way', () => {
+  const mine = entry(0, 'am-access', { eventName: 'AM-ACCESS-ATTEMPT', transactionId: 'abc12345-request-2/0/0' });
+  const neighbour = entry(5, 'am-access', { eventName: 'AM-ACCESS-ATTEMPT', transactionId: 'abc12345-request-20/0/0' });
+  const splitMine = { timestamp: at(8), source: 'am-core', type: 'text/plain', payload: 'part of abc12345-request-2/0/0 that was split' };
+  const splitNeighbour = { timestamp: at(9), source: 'am-core', type: 'text/plain', payload: 'part of abc12345-request-20/0/0 that was split' };
+
+  const trace = buildTrace('abc12345-request-2', [mine, neighbour, splitMine, splitNeighbour]);
+
+  assert.deepEqual(trace.events.map((event) => event.timestamp), [at(0), at(8)]);
+});
+
+// ── A journey: several requests, one authentication session ────────────
+const { buildJourney, traceJourney } = require('../../src/logs/trace');
+const J = 'db31db4b-request-';
+const SESSION = '6e937e64-381079';
+const nodeEvent = (ms, request, name, outcome) => entry(ms, 'am-authentication', {
+  eventName: 'AM-NODE-LOGIN-COMPLETED', transactionId: `${J}${request}/0/0`, realm: '/alpha', trackingIds: [SESSION],
+  entries: [{ info: { treeName: 'Login', displayName: name, nodeType: 'SomeNode', nodeOutcome: outcome, authLevel: '0' } }]
+});
+const accessEvent = (ms, request, eventName, extra = {}) => entry(ms, 'am-access', {
+  eventName, transactionId: `${J}${request}/0/0`, client: { ip: '203.0.113.9' },
+  http: { request: { method: 'POST', path: '/am/json/realms/root/realms/alpha/authenticate' } }, ...extra
+});
+const journeyEntries = [
+  accessEvent(0, 1, 'AM-ACCESS-ATTEMPT'),
+  nodeEvent(20, 1, 'Page Node', 'outcome'),
+  accessEvent(50, 1, 'AM-ACCESS-OUTCOME', { response: { statusCode: '200', elapsedTime: 50 } }),
+  accessEvent(4050, 2, 'AM-ACCESS-ATTEMPT'),
+  nodeEvent(4070, 2, 'Data Store Decision', 'true'),
+  entry(4090, 'am-authentication', {
+    eventName: 'AM-TREE-LOGIN-COMPLETED', transactionId: `${J}2/0/0`, realm: '/alpha', principal: ['jane.doe'], result: 'SUCCESSFUL',
+    trackingIds: [SESSION], entries: [{ info: { treeName: 'Login' } }]
+  }),
+  accessEvent(4100, 2, 'AM-ACCESS-OUTCOME', { response: { statusCode: '200', elapsedTime: 50 } })
+];
+
+test('a journey lists its nodes in order with each outcome, ending with the journey\'s result', () => {
+  const journey = buildJourney(SESSION, journeyEntries);
+
+  assert.deepEqual(journey.steps.map((step) => [step.node || step.tree, step.outcome, step.final]), [
+    ['Page Node', 'outcome', false],
+    ['Data Store Decision', 'true', false],
+    ['Login', 'SUCCESSFUL', true]
+  ]);
+});
+
+test('a journey shows each request it ran in and how long the person took between them', () => {
+  const journey = buildJourney(SESSION, journeyEntries);
+
+  assert.deepEqual(journey.requests.map((request) => [request.traceId, request.durationMs, request.waitedMs, request.eventCount]), [
+    [`${J}1`, 50, null, 3],
+    [`${J}2`, 50, 4000, 4]
+  ]);
+  assert.deepEqual(journey.events.map((event) => event.requestIndex), [0, 0, 0, 1, 1, 1, 1]);
+  assert.equal(journey.summary.durationMs, 4100);
+});
+
+test('a single request says which authentication session its journey belongs to', () => {
+  assert.equal(buildTrace(`${J}1`, journeyEntries).summary.journeyTrackingId, SESSION);
+  assert.equal(buildTrace(T, [attempt, outcome]).summary.journeyTrackingId, null);
+});
+
+test('fetching a journey finds its requests by tracking ID, then everything they logged', async () => {
+  const calls = [];
+  const client = {
+    async query(params) {
+      calls.push(params);
+      if (params.trackingId) return { data: { result: journeyEntries.filter((raw) => raw.source === 'am-authentication') } };
+      // The tenant matches "contains", so a neighbouring request comes back too.
+      return { data: { result: [...journeyEntries, accessEvent(9000, 20, 'AM-ACCESS-ATTEMPT')] } };
+    }
+  };
+
+  const journey = await traceJourney(client, { trackingId: SESSION, beginTime: at(-1000), endTime: at(10000) });
+
+  assert.equal(calls[0].trackingId, SESSION);
+  assert.deepEqual(calls[1].transactionIds, [`${J}1`, `${J}2`]);
+  assert.equal(journey.events.length, 7);
+  assert.equal(journey.truncated, false);
+});
+
+test('a tracking ID with no journey events gives an empty journey after one call', async () => {
+  let calls = 0;
+  const journey = await traceJourney({ async query() { calls++; return { data: { result: [] } }; } }, { trackingId: SESSION });
+
+  assert.deepEqual([calls, journey.events.length, journey.steps.length], [1, 0, 0]);
 });

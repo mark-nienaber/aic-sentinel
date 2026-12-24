@@ -205,7 +205,8 @@ test('enabled noise categories hide matching entries, and can be changed mid-tai
   const category = categories.find((cat) => (cat.loggers || []).some((logger) => logger !== 'text/plain'));
   const noisy = { type: 'application/json', payload: { logger: category.loggers.find((logger) => logger !== 'text/plain'), message: 'noise' } };
   const useful = { type: 'application/json', payload: { logger: 'com.example.Useful', message: 'signal' } };
-  const client = fakeClient([page([noisy, useful])]);
+  const at = (timestamp) => page([noisy, useful].map((entry) => ({ ...entry, timestamp })));
+  const client = fakeClient([at('2026-12-24T10:00:00Z'), at('2026-12-24T10:00:10Z')]);
   const { ws, timers } = await connected(client);
 
   ws.receive({ type: 'start_tail', enabledNoiseCategories: [category.id] });
@@ -326,7 +327,7 @@ test('a client that finishes opening after the socket closed is released', async
   assert.equal(client.destroyed, true);
 });
 
-test('the entry AIC repeats at the start of the next tail page is shown only once', async () => {
+test('an entry AIC sends again on a later tail page is shown only once', async () => {
   const a = { timestamp: 't1', type: 'text/plain', payload: 'a' };
   const b = { timestamp: 't2', type: 'text/plain', payload: 'b' };
   const c = { timestamp: 't3', type: 'text/plain', payload: 'c' };
@@ -341,8 +342,8 @@ test('the entry AIC repeats at the start of the next tail page is shown only onc
   }
 
   const pages = ws.ofType('logs');
-  assert.deepEqual(pages.map((message) => message.logs.map((row) => row.message)), [['a', 'b'], ['c'], [], ['a']]);
-  assert.equal(pages[2].pollStats.consecutiveEmpties, 1, 'a page holding only the repeat counts as empty');
+  assert.deepEqual(pages.map((message) => message.logs.map((row) => row.message)), [['a', 'b'], ['c'], [], []]);
+  assert.equal(pages[2].pollStats.consecutiveEmpties, 1, 'a page holding only a repeat counts as empty');
 });
 
 test('an empty page is counted even though AIC reports resultCount as a string', async () => {
@@ -393,4 +394,35 @@ test('a risky entry is shown even when its logger is filtered as noise', async (
   const rows = ws.ofType('logs')[0].logs;
   assert.equal(rows.length, 1);
   assert.equal(rows[0].risks[0].id, 'config-change');
+});
+
+test('several entries sent again after an empty page are shown and counted only once', async () => {
+  const entry = (n) => ({
+    timestamp: new Date(Date.parse('2026-12-24T10:00:00Z') + n * 1000).toISOString(),
+    source: 'am-authentication', type: 'application/json',
+    payload: { eventName: 'AM-TREE-LOGIN-COMPLETED', principal: ['jane.doe'], realm: '/alpha', result: 'FAILED' }
+  });
+  const client = fakeClient([page([entry(1), entry(2), entry(3)]), page([]), page([entry(2), entry(3), entry(4)])]);
+  const { ws, timers } = await connected(client);
+
+  ws.receive({ type: 'start_tail' });
+  await tick();
+  timers.fire();
+  await tick();
+  timers.fire();
+  await tick();
+
+  const rows = ws.ofType('logs').flatMap((message) => message.logs);
+  assert.deepEqual(rows.map((row) => row.timestamp), [1, 2, 3, 4].map((n) => entry(n).timestamp));
+  assert.equal(rows.some((row) => row.risks.some((risk) => risk.id === 'brute-force')), false, 'four failures, not six');
+});
+
+test('identical lines inside one page are separate events', async () => {
+  const line = { timestamp: '2026-12-24T10:00:00Z', source: 'am-core', type: 'text/plain', payload: 'retrying' };
+  const { ws } = await connected(fakeClient([page([line, line])]));
+
+  ws.receive({ type: 'start_tail' });
+  await tick();
+
+  assert.equal(ws.ofType('logs')[0].logs.length, 2);
 });

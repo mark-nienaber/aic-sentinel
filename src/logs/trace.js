@@ -19,7 +19,7 @@ function time(row) {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function summarize(events) {
+function summarize(events, isPlatformService = () => false) {
   const times = events.map(time).filter((value) => value !== null);
   const startedAt = times.length ? Math.min(...times) : null;
   const endedAt = times.length ? Math.max(...times) : null;
@@ -63,11 +63,15 @@ function summarize(events) {
     durationMs: startedAt === null ? 0 : endedAt - startedAt,
     eventCount: events.length,
     sources: [...sourceCounts].map(([source, count]) => ({ source, count })),
-    principals: unique(events.map((event) => principalOf(event.payload))),
+    // Who the request was for, not the platform services that handled it.
+    principals: unique(events.map((event) => principalOf(event.payload)).filter((who) => !isPlatformService(who))),
     clientAddresses: unique(events.map((event) => event.payload.client?.ip)),
     trackingIds: unique(events.flatMap((event) => event.trackingIds)),
     request,
     journeys,
+    // The tracking ID of the authentication session, which every request of
+    // the journey shares. Null when the request ran no journey.
+    journeyTrackingId: events.find((event) => JOURNEY_EVENTS.has(event.payload.eventName) && event.trackingIds.length > 0)?.trackingIds[0] || null,
     problems: events.filter((event) => PROBLEM_LEVELS.has(String(event.level).toUpperCase())).length,
     risks: [...risks.values()].sort(bySeverity),
     actor: events.find((event) => event.actor && !event.actor.inherited)?.actor || null
@@ -82,11 +86,31 @@ function summarize(events) {
  * and `stepMs` (time since the event before it).
  */
 function buildTrace(transactionId, rawEntries, { signals } = {}) {
+  const wanted = traceIdOf(transactionId);
+  const { events, detector } = timeline(rawEntries, { signals, belongs: (row, raw) => belongsToRequest(row, raw, wanted) });
+  return { traceId: wanted, events, summary: summarize(events, detector.isPlatformService) };
+}
+
+// The tenant is asked for IDs that contain the request's ID, so "…-request-2"
+// also brings back "…-request-20". Keep only this request: its own events,
+// and entries the tenant split into plain text that name it.
+function belongsToRequest(row, raw, wanted) {
+  if (row.transactionId) return row.traceId === wanted;
+  const text = typeof raw.payload === 'string' ? raw.payload : JSON.stringify(raw.payload ?? '');
+  for (let at = text.indexOf(wanted); at !== -1; at = text.indexOf(wanted, at + 1)) {
+    const next = text[at + wanted.length];
+    if (next === undefined || !/[A-Za-z0-9-]/.test(next)) return true;
+  }
+  return false;
+}
+
+/** Rows oldest first, annotated, each with its time since the first and since the one before. */
+function timeline(rawEntries, { signals, belongs = () => true } = {}) {
   const seen = new Set();
   const rows = [];
   for (const raw of rawEntries) {
     const row = normalizeLogEntry(raw);
-    if (!row) continue;
+    if (!row || !belongs(row, raw)) continue;
     const key = JSON.stringify(raw);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -97,6 +121,7 @@ function buildTrace(transactionId, rawEntries, { signals } = {}) {
   rows.sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity));
 
   const detector = createSignalDetector(signals);
+  detector.observe(rows);
   const annotated = rows.map((row) => detector.annotate(row));
   const first = annotated.map(time).find((value) => value !== null) ?? null;
   let previous = first;
@@ -111,7 +136,79 @@ function buildTrace(transactionId, rawEntries, { signals } = {}) {
     return event;
   });
 
-  return { traceId: traceIdOf(transactionId), events, summary: summarize(events) };
+  return { events, detector };
+}
+
+const JOURNEY_EVENTS = new Set(['AM-NODE-LOGIN-COMPLETED', 'AM-TREE-LOGIN-COMPLETED']);
+
+/**
+ * The nodes a journey went through, in order, and how each ended:
+ * [{ at, offsetMs, tree, node, nodeType, outcome, requestId, final }].
+ * `final` marks the journey's own result rather than a node's.
+ */
+function journeySteps(events) {
+  return events
+    .filter((event) => JOURNEY_EVENTS.has(event.payload.eventName))
+    .map((event) => {
+      const info = event.payload.entries?.[0]?.info || {};
+      const final = event.payload.eventName === 'AM-TREE-LOGIN-COMPLETED';
+      return {
+        at: event.timestamp,
+        offsetMs: event.offsetMs,
+        tree: info.treeName || '',
+        node: final ? '' : (info.displayName || info.nodeType || ''),
+        nodeType: final ? '' : (info.nodeType || ''),
+        outcome: String(final ? (event.payload.result || '') : (info.nodeOutcome ?? '')),
+        requestId: event.traceId,
+        final
+      };
+    });
+}
+
+/**
+ * A whole journey: a login is several requests (one per screen), tied
+ * together by the tracking ID of its authentication session.
+ *
+ * Returns { journeyId, events, steps, requests, summary }. Events are display
+ * rows as in a trace, each with `requestIndex`; `requests` lists each request
+ * with when it started, how long it took, and how long the person took before it.
+ */
+function buildJourney(journeyId, rawEntries, { signals } = {}) {
+  const { events, detector } = timeline(rawEntries, { signals });
+
+  const byRequest = new Map();
+  for (const event of events) {
+    const id = event.traceId || '';
+    if (!byRequest.has(id)) byRequest.set(id, []);
+    byRequest.get(id).push(event);
+  }
+  let previousEnd = null;
+  const requests = [...byRequest].filter(([id]) => id).map(([id, own], index) => {
+    const times = own.map(time).filter((value) => value !== null);
+    const startedAt = times.length ? Math.min(...times) : null;
+    const endedAt = times.length ? Math.max(...times) : null;
+    const summary = summarize(own, detector.isPlatformService);
+    const request = {
+      index,
+      traceId: id,
+      startedAt: startedAt === null ? null : new Date(startedAt).toISOString(),
+      durationMs: startedAt === null ? 0 : endedAt - startedAt,
+      waitedMs: previousEnd === null || startedAt === null ? null : Math.max(startedAt - previousEnd, 0),
+      eventCount: own.length,
+      request: summary.request
+    };
+    if (endedAt !== null) previousEnd = endedAt;
+    return request;
+  });
+  const indexOf = new Map(requests.map((request) => [request.traceId, request.index]));
+
+  return {
+    journeyId,
+    events: events.map((event) => ({ ...event, requestIndex: indexOf.get(event.traceId) ?? null })),
+    steps: journeySteps(events),
+    requests,
+    summary: summarize(events, detector.isPlatformService)
+  };
 }
 
 /**
@@ -133,7 +230,41 @@ async function traceTransaction(client, { transactionId, sources = DEFAULT_SOURC
     pages++;
   } while (cookie && pages < maxPages);
 
-  return { ...buildTrace(transactionId, entries, { signals }), truncated: Boolean(cookie) };
+  const trace = buildTrace(transactionId, entries, { signals });
+  return { ...trace, steps: journeySteps(trace.events), truncated: Boolean(cookie) };
 }
 
-module.exports = { traceTransaction, buildTrace };
+const MAX_JOURNEY_REQUESTS = 12;
+
+/**
+ * Fetch a whole journey from the tenant by the tracking ID of its
+ * authentication session: first the journey's own events, to learn which
+ * requests it ran in, then everything those requests logged.
+ *
+ * Resolves to buildJourney's result plus `truncated`. Rejects with the
+ * client's LogApiError.
+ */
+async function traceJourney(client, { trackingId, sources = DEFAULT_SOURCES, beginTime, endTime, maxPages = DEFAULT_MAX_PAGES, signals } = {}) {
+  const found = await client.query({ source: 'am-authentication', trackingId, beginTime, endTime });
+  const requestIds = unique((Array.isArray(found.data?.result) ? found.data.result : [])
+    .filter((raw) => JOURNEY_EVENTS.has(raw?.payload?.eventName))
+    .map((raw) => traceIdOf(raw.payload.transactionId)));
+  if (requestIds.length === 0) return { ...buildJourney(trackingId, [], { signals }), truncated: false };
+
+  const wanted = new Set(requestIds.slice(0, MAX_JOURNEY_REQUESTS));
+  const entries = [];
+  let cookie;
+  let pages = 0;
+  do {
+    const { data } = await client.query({ source: sources, transactionIds: [...wanted], beginTime, endTime, cookie });
+    if (Array.isArray(data?.result)) entries.push(...data.result);
+    cookie = data?.pagedResultsCookie || null;
+    pages++;
+  } while (cookie && pages < maxPages);
+
+  // "contains" matching can bring back neighbours (request-2 and request-20).
+  const own = entries.filter((raw) => wanted.has(traceIdOf(raw?.payload?.transactionId)));
+  return { ...buildJourney(trackingId, own, { signals }), truncated: Boolean(cookie) || requestIds.length > wanted.size };
+}
+
+module.exports = { traceTransaction, traceJourney, buildTrace, buildJourney };

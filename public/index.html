@@ -7,9 +7,10 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' rx='8' fill='%23f26522'/><path d='M12 14h16v3H12zM12 20h16v3H12zM12 26h12v3H12z' fill='white'/></svg>">
   <link rel="stylesheet" href="/vendor/tailwindcss/tailwind.css">
   <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme.js"></script>
   <script defer src="/vendor/alpinejs/cdn.min.js"></script>
 </head>
-<body class="h-full bg-slate-900 text-slate-100 dark" x-data="app" @keydown.window="handleKeydown($event)">
+<body class="h-full bg-slate-900 text-slate-100" x-data="app" @keydown.window="handleKeydown($event)">
 
   <!-- CONNECTION PAGE -->
   <div x-show="!connected" x-transition class="min-h-full flex items-center justify-center p-4">
@@ -20,7 +21,7 @@
             <rect width="40" height="40" rx="8" fill="#f26522"/>
             <path d="M12 14h16v3H12zM12 20h16v3H12zM12 26h12v3H12z" fill="white"/>
           </svg>
-          <h1 class="text-3xl font-bold text-white">AIC <span class="text-ping-orange">Sentinel</span></h1>
+          <h1 class="text-3xl font-semibold text-ink">AIC Sentinel</h1>
         </div>
         <p class="text-slate-400 text-sm">Connect to your PingOne Advanced Identity Cloud tenant</p>
       </div>
@@ -32,7 +33,7 @@
           <div class="relative" @click.away="showSavedDropdown = false">
             <button @click="showSavedDropdown = !showSavedDropdown"
               class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-left flex items-center justify-between focus:outline-none focus:ring-2 focus:ring-ping-orange"
-              :class="selectedTenantId ? 'text-white' : 'text-slate-500'">
+              :class="selectedTenantId ? 'text-ink' : 'text-slate-500'">
               <span x-text="selectedTenantId ? savedConnections.find(conn => conn.id === selectedTenantId)?.name : 'Select a saved tenant...'"></span>
               <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
             </button>
@@ -42,10 +43,10 @@
                 <div class="flex items-center justify-between px-3 py-2 hover:bg-slate-600 cursor-pointer group"
                   @click="loadSavedConnection(idx)">
                   <div class="min-w-0">
-                    <div class="text-sm text-white truncate" x-text="conn.name"></div>
-                    <div class="text-[10px] text-slate-400 truncate" x-text="conn.origin"></div>
+                    <div class="text-sm text-ink truncate" x-text="conn.name"></div>
+                    <div class="text-[11px] text-slate-400 truncate" x-text="conn.origin"></div>
                   </div>
-                  <button @click.stop="deleteSavedConnection(idx)" class="text-slate-400 hover:text-red-400 shrink-0 ml-2" title="Delete saved connection" aria-label="Delete saved connection">
+                  <button @click.stop="deleteSavedConnection(idx)" class="text-slate-400 hover:text-error shrink-0 ml-2" title="Delete saved connection" aria-label="Delete saved connection">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                   </button>
                 </div>
@@ -61,21 +62,21 @@
         <div>
           <label class="block text-sm font-medium text-slate-300 mb-1">Tenant URL</label>
           <input type="url" x-model="origin" placeholder="https://openam-tenant.forgeblocks.com"
-            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-ping-orange focus:border-transparent">
+            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-ink placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-ping-orange focus:border-transparent">
         </div>
         <div x-show="selectedTenantId" class="flex items-center gap-2 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2.5">
-          <svg class="w-4 h-4 text-green-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4"/></svg>
+          <svg class="w-4 h-4 text-ok shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4"/></svg>
           <span class="text-sm text-slate-300 flex-1">API key and secret saved in your OS keychain</span>
           <button @click="deleteSavedConnection(savedConnections.findIndex(t => t.id === selectedTenantId))"
-            class="text-xs text-slate-400 hover:text-red-400 underline shrink-0">Delete</button>
+            class="text-xs text-slate-400 hover:text-error underline shrink-0">Delete</button>
         </div>
         <div x-show="!selectedTenantId" class="space-y-4">
           <div>
             <label class="block text-sm font-medium text-slate-300 mb-1">API Key</label>
             <div class="relative">
               <input :type="showKey ? 'text' : 'password'" x-model="apiKey" placeholder="API Key ID"
-                class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 pr-10 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-ping-orange focus:border-transparent">
-              <button @click="showKey = !showKey" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 pr-10 text-sm text-ink placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-ping-orange focus:border-transparent">
+              <button @click="showKey = !showKey" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-ink">
                 <svg x-show="!showKey" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
                 <svg x-show="showKey" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.542-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.542 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
               </button>
@@ -85,8 +86,8 @@
             <label class="block text-sm font-medium text-slate-300 mb-1">API Secret</label>
             <div class="relative">
               <input :type="showSecret ? 'text' : 'password'" x-model="apiSecret" placeholder="API Key Secret"
-                class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 pr-10 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-ping-orange focus:border-transparent">
-              <button @click="showSecret = !showSecret" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 pr-10 text-sm text-ink placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-ping-orange focus:border-transparent">
+              <button @click="showSecret = !showSecret" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-ink">
                 <svg x-show="!showSecret" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
                 <svg x-show="showSecret" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.542-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.542 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
               </button>
@@ -99,10 +100,10 @@
           <span class="text-xs text-slate-400">This isn't a <code>*.forgeblocks.com</code> or <code>*.id.forgerock.io</code> domain. I approve connecting to this custom tenant domain.</span>
         </label>
 
-        <div x-show="connectionError" class="bg-red-900/30 border border-red-800 rounded-lg px-3 py-2 text-sm text-red-300" x-text="connectionError"></div>
+        <div x-show="connectionError" class="notice-error rounded-lg px-3 py-2 text-sm" x-text="connectionError"></div>
 
         <button @click="connect()" :disabled="connecting"
-          class="w-full bg-ping-orange hover:bg-orange-600 disabled:opacity-50 disabled:cursor-wait text-white font-medium rounded-lg px-4 py-2.5 text-sm transition-colors">
+          class="w-full bg-orange-700 hover:bg-orange-800 disabled:opacity-50 disabled:cursor-wait text-white font-medium rounded-lg px-4 py-2.5 text-sm transition-colors">
           <span x-show="!connecting">Connect</span>
           <span x-show="connecting" class="flex items-center justify-center gap-2">
             <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
@@ -112,10 +113,10 @@
 
         <p class="text-xs text-slate-400">Credentials save to your operating system keychain after a successful connection.</p>
 
-        <div x-show="keychainWarning" class="text-xs text-amber-300" x-text="keychainWarning"></div>
+        <div x-show="keychainWarning" class="text-xs text-warn" x-text="keychainWarning"></div>
       </div>
 
-      <p class="text-center text-slate-600 text-xs mt-4 cursor-pointer select-none" @click="handleVersionClick()" x-text="'v1.0.0'"></p>
+      <p class="text-center text-slate-500 text-xs mt-4 cursor-pointer select-none" @click="handleVersionClick()" x-text="'v1.0.0'"></p>
     </div>
   </div>
 
@@ -123,85 +124,85 @@
   <div x-show="connected" x-transition class="h-full flex flex-col">
 
     <!-- HEADER BAR -->
-    <header class="bg-slate-800 border-b border-slate-700 px-4 py-2 flex items-center justify-between shrink-0">
-      <div class="flex items-center gap-3">
-        <svg class="w-7 h-7" viewBox="0 0 40 40" fill="none">
+    <header class="bg-slate-800 border-b border-slate-700 px-4 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <svg class="w-6 h-6 shrink-0" viewBox="0 0 40 40" fill="none" aria-hidden="true">
           <rect width="40" height="40" rx="8" fill="#f26522"/>
           <path d="M12 14h16v3H12zM12 20h16v3H12zM12 26h12v3H12z" fill="white"/>
         </svg>
-        <span class="font-semibold text-white text-sm">AIC <span class="text-ping-orange">Sentinel</span></span>
+        <span class="font-semibold text-ink text-sm shrink-0">AIC Sentinel</span>
+        <span class="text-sm text-slate-400 cut" x-text="tenantName" :title="tenantName"></span>
       </div>
 
-      <div class="flex items-center gap-4">
-        <!-- Connection status -->
-        <div class="flex items-center gap-2 text-xs">
-          <span class="relative flex h-2.5 w-2.5">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-          </span>
-          <span class="text-slate-300" x-text="tenantName"></span>
-        </div>
-
-        <!-- Toolbar buttons -->
-        <div class="flex items-center gap-1">
-          <button @click="showHistory = !showHistory" :class="showHistory ? 'bg-slate-600' : 'hover:bg-slate-700'" class="p-1.5 rounded text-slate-300 hover:text-white transition-colors" title="Historical Search (Ctrl+H)">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          </button>
-          <button @click="showExport = true" class="p-1.5 rounded text-slate-300 hover:text-white hover:bg-slate-700 transition-colors" title="Export Logs">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-          </button>
-          <button @click="showSettings = !showSettings" :class="showSettings ? 'bg-slate-600' : 'hover:bg-slate-700'" class="p-1.5 rounded text-slate-300 hover:text-white transition-colors" title="Settings">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-          </button>
-          <button @click="disconnect()" class="p-1.5 rounded text-slate-300 hover:text-red-400 hover:bg-slate-700 transition-colors" title="Disconnect">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-          </button>
-        </div>
+      <div class="flex flex-wrap items-center gap-1">
+        <button @click="showHistory = !showHistory" :class="showHistory ? 'is-on' : ''" class="icon-button" title="Search stored logs (Ctrl+H)">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span>History</span>
+        </button>
+        <button @click="showExport = true" class="icon-button" title="Export logs">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+          <span>Export</span>
+        </button>
+        <button @click="showSettings = !showSettings" :class="showSettings ? 'is-on' : ''" class="icon-button" title="Settings">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          <span>Settings</span>
+        </button>
+        <button @click="toggleTheme()" class="icon-button" :title="theme === 'light' ? 'Switch to the dark theme' : 'Switch to the light theme'" :aria-label="theme === 'light' ? 'Switch to the dark theme' : 'Switch to the light theme'">
+          <svg x-show="theme !== 'light'" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.364-6.364l-1.414 1.414M7.05 16.95l-1.414 1.414m12.728 0l-1.414-1.414M7.05 7.05L5.636 5.636M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+          <svg x-show="theme === 'light'" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
+        </button>
+        <button @click="disconnect()" class="icon-button" title="Disconnect from this tenant">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+          <span>Disconnect</span>
+        </button>
       </div>
     </header>
 
-    <div class="bg-amber-950/50 border-b border-amber-700 px-4 py-1.5 text-center text-xs text-amber-200">
-      Raw logs may contain sensitive tenant data.
-    </div>
-
     <!-- RECONNECTION BANNER -->
-    <div x-show="reconnecting" x-transition class="bg-yellow-900/50 border-b border-yellow-700 px-4 py-1.5 text-center text-xs text-yellow-300 shrink-0 flex items-center justify-center gap-2">
-      <svg class="animate-spin h-3 w-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-      <span>Reconnecting... (attempt <span x-text="reconnectAttempts"></span>)</span>
+    <div x-show="reconnecting" x-transition class="notice-warn px-4 py-1.5 text-center text-xs shrink-0 flex items-center justify-center gap-2" role="status">
+      <svg class="animate-spin h-3 w-3" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+      <span>Reconnecting (attempt <span x-text="reconnectAttempts"></span>)</span>
     </div>
 
     <!-- FILTER BAR -->
-    <div class="bg-slate-800/50 border-b border-slate-700 px-4 py-2 flex items-center gap-3 flex-wrap shrink-0">
+    <div class="border-b border-slate-700 px-4 py-2 flex items-center gap-2 flex-wrap shrink-0">
       <!-- Source selector -->
       <div class="relative" x-data="{ open: false }">
-        <button @click="open = !open" class="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors">
-          <span>Sources</span>
-          <span class="bg-ping-orange text-white rounded-full px-1.5 py-0.5 text-[10px]" x-text="activeSources.length"></span>
-          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        <button @click="open = !open" class="control" :aria-expanded="open ? 'true' : 'false'">
+          <span class="text-slate-400 font-normal">Sources</span>
+          <span x-text="activeSources.length"></span>
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </button>
         <div x-show="open" @click.away="open = false" x-transition
-          class="absolute top-full left-0 mt-1 w-56 bg-slate-700 rounded-lg border border-slate-600 shadow-xl z-50 py-2 max-h-80 overflow-y-auto">
-          <div class="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">AM Sources</div>
+          class="absolute top-full left-0 mt-1 w-56 bg-slate-800 rounded-lg border border-slate-600 shadow-xl z-50 py-2 max-h-80 overflow-y-auto">
+          <div class="px-3 py-1 text-xs font-semibold text-slate-400">AM</div>
           <template x-for="src in availableSources.filter(s => s.id.startsWith('am-'))" :key="src.id">
-            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-600 cursor-pointer">
-              <input type="checkbox" :value="src.id" x-model="activeSources" @change="restartTail()" class="rounded border-slate-500 bg-slate-800 text-ping-orange focus:ring-ping-orange">
+            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-700 cursor-pointer">
+              <input type="checkbox" :value="src.id" x-model="activeSources" @change="restartTail()">
               <span class="text-xs text-slate-200" x-text="src.label"></span>
             </label>
           </template>
           <div class="border-t border-slate-600 my-1"></div>
-          <div class="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">IDM Sources</div>
+          <div class="px-3 py-1 text-xs font-semibold text-slate-400">IDM</div>
           <template x-for="src in availableSources.filter(s => s.id.startsWith('idm-'))" :key="src.id">
-            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-600 cursor-pointer">
-              <input type="checkbox" :value="src.id" x-model="activeSources" @change="restartTail()" class="rounded border-slate-500 bg-slate-800 text-ping-orange focus:ring-ping-orange">
+            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-700 cursor-pointer">
+              <input type="checkbox" :value="src.id" x-model="activeSources" @change="restartTail()">
+              <span class="text-xs text-slate-200" x-text="src.label"></span>
+            </label>
+          </template>
+          <div class="border-t border-slate-600 my-1"></div>
+          <div class="px-3 py-1 text-xs font-semibold text-slate-400">Environment</div>
+          <template x-for="src in availableSources.filter(s => !s.id.startsWith('am-') && !s.id.startsWith('idm-'))" :key="src.id">
+            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-700 cursor-pointer">
+              <input type="checkbox" :value="src.id" x-model="activeSources" @change="restartTail()">
               <span class="text-xs text-slate-200" x-text="src.label"></span>
             </label>
           </template>
         </div>
       </div>
 
-      <!-- Level filter -->
-      <select x-model="logLevelFilter" class="bg-slate-700 border-0 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 focus:ring-2 focus:ring-ping-orange cursor-pointer">
-        <option value="ALL">All Levels</option>
+      <select x-model="logLevelFilter" aria-label="Filter by level" class="control" :class="logLevelFilter !== 'ALL' ? 'is-on' : ''">
+        <option value="ALL">All levels</option>
         <option value="ERROR">ERROR</option>
         <option value="WARNING">WARNING</option>
         <option value="WARN">WARN</option>
@@ -209,323 +210,423 @@
         <option value="DEBUG">DEBUG</option>
       </select>
 
-      <!-- Risk filter -->
-      <select x-model="riskFilter" aria-label="Filter by risk"
-        :class="riskFilter !== 'ALL' ? 'ring-2 ring-ping-orange' : ''"
-        class="bg-slate-700 border-0 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 focus:ring-2 focus:ring-ping-orange cursor-pointer">
-        <option value="ALL">All Risk</option>
-        <option value="ANY">Any risk</option>
+      <select x-model="riskFilter" aria-label="Filter by risk" class="control" :class="riskFilter !== 'ALL' ? 'is-on' : ''">
+        <option value="ALL">Any risk or none</option>
+        <option value="ANY">Flagged only</option>
         <option value="HIGH">High risk only</option>
       </select>
 
-      <!-- Actor filter -->
-      <select x-model="actorFilter" aria-label="Filter by actor"
-        :class="actorFilter !== 'ALL' ? 'ring-2 ring-ping-orange' : ''"
-        class="bg-slate-700 border-0 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 focus:ring-2 focus:ring-ping-orange cursor-pointer">
-        <option value="ALL">All Actors</option>
+      <select x-model="actorFilter" aria-label="Filter by who made the request" class="control" :class="actorFilter !== 'ALL' ? 'is-on' : ''">
+        <option value="ALL">Made by anyone</option>
         <option value="AI">AI agents</option>
         <option value="AUTOMATION">Automation</option>
         <option value="ANY">AI agents and automation</option>
       </select>
 
-      <!-- Session filter (set from the trace view) -->
-      <div x-show="trackingIdFilter" class="flex items-center gap-1.5 bg-slate-700 ring-2 ring-ping-orange rounded-lg pl-3 pr-1.5 py-1.5 text-xs text-white">
-        <span class="text-slate-300">Session</span>
-        <span class="font-mono" x-text="trackingIdFilter.substring(0, 10) + '...'" :title="trackingIdFilter"></span>
-        <button @click="trackingIdFilter = ''" class="text-slate-400 hover:text-white" title="Clear session filter" aria-label="Clear session filter">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-        </button>
-      </div>
-
       <!-- Text search -->
-      <div class="relative flex-1 min-w-[200px] max-w-md">
-        <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-        <input type="text" x-model="textSearch" placeholder="Search logs..."
-          class="w-full bg-slate-700 border-0 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:ring-2 focus:ring-ping-orange">
+      <div class="relative flex-1 min-w-[180px] max-w-md">
+        <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        <input type="text" x-model="textSearch" placeholder="Search loaded logs" aria-label="Search loaded logs"
+          class="control w-full has-icon" :class="textSearch ? 'is-on' : ''">
       </div>
 
-      <!-- Transaction ID -->
-      <div class="relative">
-        <input type="text" x-model="transactionIdFilter" placeholder="Transaction ID..."
-          class="bg-slate-700 border-0 rounded-lg px-3 py-1.5 pr-7 text-xs text-white placeholder-slate-400 focus:ring-2 focus:ring-ping-orange w-40"
-          :class="transactionIdFilter ? 'ring-2 ring-ping-orange' : ''">
-        <button x-show="transactionIdFilter" @click="transactionIdFilter = ''" x-transition
-          class="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white" title="Clear transaction filter">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-        </button>
-      </div>
+      <input type="text" x-model="transactionIdFilter" placeholder="Request ID" aria-label="Filter by request (transaction) ID"
+        class="control w-40 font-mono" :class="transactionIdFilter ? 'is-on' : ''">
+
+      <!-- Session filter (set from the trace view) -->
+      <span x-show="trackingIdFilter" class="control is-on cursor-default" :title="trackingIdFilter">
+        <span class="text-slate-400 font-normal">Session</span>
+        <span class="font-mono" x-text="trackingIdFilter.substring(0, 10) + (trackingIdFilter.length > 10 ? '…' : '')"></span>
+      </span>
+
+      <button x-show="activeFilterCount > 0" @click="clearFilters()" class="link-button">Clear filters</button>
 
       <!-- Noise filter dropdown -->
       <div class="relative" @click.away="showNoiseDropdown = false">
-        <button @click="showNoiseDropdown = !showNoiseDropdown"
-          :class="enabledNoiseCategoryCount > 0 ? 'bg-ping-orange text-white' : 'bg-slate-700 text-slate-300'"
-          class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:opacity-90">
-          <span>Noise Filter</span>
-          <span class="bg-white/20 rounded-full px-1.5 py-0.5 text-[10px]" x-text="enabledNoiseCategoryCount + '/' + totalNoiseCategoryCount"></span>
-          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        <button @click="showNoiseDropdown = !showNoiseDropdown" class="control" :aria-expanded="showNoiseDropdown ? 'true' : 'false'">
+          <span class="text-slate-400 font-normal">Noise hidden</span>
+          <span x-text="enabledNoiseCategoryCount + ' of ' + totalNoiseCategoryCount"></span>
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </button>
         <div x-show="showNoiseDropdown" x-transition
-          class="absolute top-full left-0 mt-1 w-72 bg-slate-700 rounded-lg border border-slate-600 shadow-xl z-50 py-2 max-h-[70vh] overflow-y-auto">
-          <!-- Enable/Disable all -->
+          class="absolute top-full left-0 mt-1 w-72 bg-slate-800 rounded-lg border border-slate-600 shadow-xl z-50 py-2 max-h-[70vh] overflow-y-auto">
           <div class="px-3 py-1.5 flex items-center justify-between border-b border-slate-600 mb-1">
-            <button @click="enableAllNoiseCategories()" class="text-[10px] text-ping-orange hover:text-orange-300">Enable All</button>
-            <button @click="disableAllNoiseCategories()" class="text-[10px] text-slate-400 hover:text-white">Disable All</button>
+            <button @click="enableAllNoiseCategories()" class="link-button">Hide all</button>
+            <button @click="disableAllNoiseCategories()" class="link-button">Show all</button>
           </div>
-
-          <!-- HIGH noise -->
-          <div class="px-3 py-1 text-[10px] font-semibold text-red-400 uppercase tracking-wider">High Noise</div>
-          <template x-for="cat in noiseCategoriesByLevel.high" :key="cat.id">
-            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-600 cursor-pointer" :title="cat.description">
-              <input type="checkbox" :checked="isNoiseCategoryEnabled(cat.id)" @change="toggleNoiseCategory(cat.id)"
-                class="rounded border-slate-500 bg-slate-800 text-ping-orange focus:ring-ping-orange">
-              <span class="text-xs text-slate-200 flex-1" x-text="cat.name"></span>
-              <span class="text-[10px] text-slate-500" x-text="'(' + getCategoryLoggerCount(cat) + ')'"></span>
-            </label>
-          </template>
-
-          <!-- MEDIUM noise -->
-          <div class="border-t border-slate-600 my-1"></div>
-          <div class="px-3 py-1 text-[10px] font-semibold text-yellow-400 uppercase tracking-wider">Medium Noise</div>
-          <template x-for="cat in noiseCategoriesByLevel.medium" :key="cat.id">
-            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-600 cursor-pointer" :title="cat.description">
-              <input type="checkbox" :checked="isNoiseCategoryEnabled(cat.id)" @change="toggleNoiseCategory(cat.id)"
-                class="rounded border-slate-500 bg-slate-800 text-ping-orange focus:ring-ping-orange">
-              <span class="text-xs text-slate-200 flex-1" x-text="cat.name"></span>
-              <span class="text-[10px] text-slate-500" x-text="'(' + getCategoryLoggerCount(cat) + ')'"></span>
-            </label>
-          </template>
-
-          <!-- LOW noise -->
-          <div class="border-t border-slate-600 my-1"></div>
-          <div class="px-3 py-1 text-[10px] font-semibold text-blue-400 uppercase tracking-wider">Low Noise (useful for debugging)</div>
-          <template x-for="cat in noiseCategoriesByLevel.low" :key="cat.id">
-            <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-600 cursor-pointer" :title="cat.description">
-              <input type="checkbox" :checked="isNoiseCategoryEnabled(cat.id)" @change="toggleNoiseCategory(cat.id)"
-                class="rounded border-slate-500 bg-slate-800 text-ping-orange focus:ring-ping-orange">
-              <span class="text-xs text-slate-200 flex-1" x-text="cat.name"></span>
-              <span class="text-[10px] text-slate-500" x-text="'(' + getCategoryLoggerCount(cat) + ')'"></span>
-            </label>
-          </template>
-
-          <!-- IDM -->
-          <template x-if="noiseCategoriesByLevel.idm.length > 0">
-            <div>
-              <div class="border-t border-slate-600 my-1"></div>
-              <div class="px-3 py-1 text-[10px] font-semibold text-cyan-400 uppercase tracking-wider">IDM</div>
-              <template x-for="cat in noiseCategoriesByLevel.idm" :key="cat.id">
-                <label class="flex items-center gap-2 px-3 py-1 hover:bg-slate-600 cursor-pointer" :title="cat.description">
-                  <input type="checkbox" :checked="isNoiseCategoryEnabled(cat.id)" @change="toggleNoiseCategory(cat.id)"
-                    class="rounded border-slate-500 bg-slate-800 text-ping-orange focus:ring-ping-orange">
+          <template x-for="[level, label] in [['high', 'High noise'], ['medium', 'Medium noise'], ['low', 'Low noise (useful for debugging)'], ['idm', 'IDM']]" :key="level">
+            <div x-show="(noiseCategoriesByLevel[level] || []).length > 0">
+              <div class="px-3 pt-2 pb-1 text-xs font-semibold text-slate-400" x-text="label"></div>
+              <template x-for="cat in (noiseCategoriesByLevel[level] || [])" :key="cat.id">
+                <label class="flex items-start gap-2 px-3 py-1 hover:bg-slate-700 cursor-pointer" :title="cat.description">
+                  <input type="checkbox" class="mt-0.5" :checked="isNoiseCategoryEnabled(cat.id)" @change="toggleNoiseCategory(cat.id)">
                   <span class="text-xs text-slate-200 flex-1" x-text="cat.name"></span>
-                  <span class="text-[10px] text-slate-500" x-text="'(' + getCategoryLoggerCount(cat) + ')'"></span>
+                  <span class="text-xs text-slate-500 tabular" x-text="getCategoryLoggerCount(cat)"></span>
                 </label>
               </template>
             </div>
           </template>
-
-          <!-- Custom muted link -->
           <div x-show="customNoiseLoggers.length > 0" class="border-t border-slate-600 mt-1 px-3 py-1.5">
-            <button @click="showNoiseDropdown = false; showSettings = true" class="text-[10px] text-slate-400 hover:text-white">
-              Custom muted: <span x-text="customNoiseLoggers.length"></span> loggers <span class="text-slate-500">[Manage]</span>
+            <button @click="showNoiseDropdown = false; showSettings = true" class="link-button">
+              <span x-text="customNoiseLoggers.length"></span> muted loggers: manage
             </button>
           </div>
         </div>
       </div>
 
-      <!-- Tail controls -->
-      <div class="flex items-center gap-1 ml-auto">
-        <button @click="togglePause()" :class="paused ? 'bg-yellow-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'"
-          class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors">
+      <div class="flex items-center gap-2 ml-auto">
+        <button @click="toggleWrap()" class="control" :class="wrapLines ? 'is-on' : ''" :aria-pressed="wrapLines ? 'true' : 'false'" title="Show long lines in full instead of cutting them at the edge">
+          Wrap lines
+        </button>
+        <button @click="togglePause()" class="control" :class="paused ? 'is-on' : ''" :aria-pressed="paused ? 'true' : 'false'">
           <span x-text="paused ? 'Resume' : 'Pause'"></span>
         </button>
-        <button @click="clearLogs()" class="bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors">
-          Clear
-        </button>
+        <button @click="clearLogs()" class="control">Clear</button>
       </div>
     </div>
 
     <!-- Tailing stopped banner -->
     <div x-show="!tailing && !historyLoading" x-transition
-      class="bg-slate-700/80 border-b border-slate-600 px-4 py-2 flex items-center justify-between shrink-0">
-      <div class="flex items-center gap-2 text-xs text-slate-300">
-        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        <span>Live tailing stopped — viewing historical results</span>
-      </div>
-      <button @click="resumeTailing()"
-        class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg px-4 py-1.5 text-xs transition-colors flex items-center gap-1.5">
-        <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-        Resume Live Tailing
-      </button>
+      class="bg-slate-800 border-b border-slate-700 px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <span class="text-xs text-slate-300">Live tailing is stopped. Showing stored logs.</span>
+      <button @click="resumeTailing()" class="bg-emerald-700 hover:bg-emerald-600 text-white font-medium rounded-md px-4 py-1.5 text-xs">Resume live tailing</button>
     </div>
 
-    <!-- LOG VIEWER -->
-    <div class="flex-1 overflow-hidden relative">
-      <div x-ref="logContainer" @scroll="handleScroll()" class="h-full overflow-y-auto font-mono text-xs leading-relaxed">
-        <!-- Log header row -->
-        <div class="sticky top-0 bg-slate-800 border-b border-slate-700 px-4 py-1.5 flex items-center gap-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider z-10">
-          <span class="w-20">Time</span>
-          <span class="w-24">Source</span>
-          <span class="w-14">Level</span>
-          <span class="w-64">Logger</span>
-          <span class="w-32">Transaction ID</span>
-          <span class="flex-1">Message</span>
-        </div>
+    <!-- INCIDENTS: flagged entries that belong together -->
+    <div x-show="incidents.length > 0" class="incidents" role="region" aria-label="Incidents">
+      <button @click="toggleIncidents()" class="incidents-toggle" :aria-expanded="showIncidents ? 'true' : 'false'"
+        :title="showIncidents ? 'Hide the incident list' : 'Show the incident list'">
+        <svg class="w-3 h-3 shrink-0" :class="showIncidents ? 'rotate-90' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        <span>Incidents</span>
+        <span class="tabular text-ink" x-text="incidents.length"></span>
+      </button>
+      <div x-show="showIncidents" class="incident-list">
+        <template x-for="incident in incidents" :key="incident.key">
+          <button class="incident" :class="incidentFilter === incident.key ? 'is-on' : ''" @click="toggleIncident(incident)"
+            :aria-pressed="incidentFilter === incident.key ? 'true' : 'false'" :title="incident.reason + '. Select to show only these entries.'">
+            <span class="mark" :class="'mark-' + incident.severity" x-text="riskName(incident.riskId)"></span>
+            <span class="incident-subject" x-text="incident.subject || 'unknown'"></span>
+            <span class="incident-meta"><span class="tabular" x-text="incident.count"></span> <span x-text="incident.count === 1 ? 'entry' : 'entries'"></span>, <span class="tabular" x-text="incidentWhen(incident)"></span></span>
+          </button>
+        </template>
+      </div>
+      <button x-show="incidentFilter" @click="incidentFilter = ''" class="link-button shrink-0">Show all entries</button>
+    </div>
 
-        <template x-for="log in filteredLogs" :key="log.id">
-          <div>
-            <div @click="log.expanded = !log.expanded"
-              :class="{
-                'border-l-2 border-red-500 bg-red-950/20': log.level === 'ERROR',
-                'border-l-2 border-yellow-500 bg-yellow-950/10': log.level === 'WARNING' || log.level === 'WARN',
-                'border-l-2 border-transparent hover:bg-slate-800/50': log.level !== 'ERROR' && log.level !== 'WARNING' && log.level !== 'WARN'
-              }"
-              class="px-4 py-1 flex items-start gap-3 cursor-pointer border-b border-slate-800/50 transition-colors">
-              <span class="w-20 text-slate-400 shrink-0" x-text="formatTime(log.timestamp)"></span>
-              <span class="w-24 shrink-0">
-                <span :class="log.source.startsWith('am-') ? 'bg-amber-700 text-amber-100' : 'bg-cyan-700 text-cyan-100'"
-                  class="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium uppercase"
-                  x-text="formatSource(log.source)"></span>
-              </span>
-              <span class="w-14 shrink-0"
-                :class="{
-                  'text-red-400 font-semibold': log.level === 'ERROR',
-                  'text-yellow-400': log.level === 'WARNING' || log.level === 'WARN',
-                  'text-blue-300': log.level === 'INFO',
-                  'text-slate-500': log.level === 'DEBUG'
-                }" x-text="log.level || '-'"></span>
-              <span class="w-64 shrink-0 flex items-center gap-1 group/logger">
-                <span class="text-slate-300 truncate" x-text="log.logger || '-'" :title="log.logger"></span>
-                <button x-show="log.logger && !isLoggerMuted(log.logger)" @click.stop="muteLogger(log.logger)"
-                  class="opacity-0 group-hover/logger:opacity-100 text-slate-500 hover:text-red-400 shrink-0 transition-opacity" title="Mute this logger">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
-                </button>
-              </span>
-              <span class="w-32 shrink-0 group/txn" @click.stop="traceTransaction(log)">
-                <span x-show="log.transactionId" class="cursor-pointer" :title="'Show every event of this request — ' + log.transactionId">
-                  <span class="group-hover/txn:hidden text-slate-500 truncate block" x-text="log.transactionId.substring(0, 12) + '...'"></span>
-                  <span class="hidden group-hover/txn:inline-flex items-center gap-1 bg-ping-orange/90 text-white text-[10px] font-medium rounded px-1.5 py-0.5">
-                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                    Trace <span x-text="log.transactionId.substring(0, 8) + '...'"></span>
+    <!-- WORKSPACE: the log list, and beside it the trace of one request -->
+    <div x-ref="workspace" class="flex-1 min-h-0 flex">
+
+      <!-- LOG LIST -->
+      <div x-show="!traceOpen || !traceFull" class="flex-1 min-w-0 flex relative">
+        <div x-ref="logContainer" @scroll="handleScroll()" class="log-list flex-1 min-w-0 overflow-y-auto" :class="[listMode, wrapLines ? 'is-wrapped' : '']">
+          <div class="log-head log-grid">
+            <span>Time</span>
+            <span class="col-source">Source</span>
+            <span class="col-level">Level</span>
+            <span class="col-logger">Logger</span>
+            <span>Message</span>
+            <span><span class="txn-id">Request</span></span>
+          </div>
+
+          <template x-for="log in visibleLogs" :key="log.id">
+            <div>
+              <div class="log-row log-grid" role="button" tabindex="0" :data-log-id="log.id"
+                :aria-expanded="log.expanded ? 'true' : 'false'"
+                :class="[sourceClass(log.source), rowTone(log), isTraced(log) ? 'is-selected' : '']"
+                @click="log.expanded = !log.expanded" @keydown="rowKeydown($event, log)">
+                <span class="quiet tabular" x-text="formatTime(log.timestamp)" :title="formatDateTime(log.timestamp)"></span>
+                <span class="col-source source-name cut" x-text="shortSource(log.source)" :title="log.source"></span>
+                <span class="col-level cut" :class="levelClass(log)" x-text="(log.level || '-').toUpperCase()"></span>
+                <span class="col-logger flex items-center gap-1 min-w-0">
+                  <span class="quiet cut" x-text="shortLogger(log.logger) || '-'" :title="log.logger"></span>
+                  <button x-show="log.logger && !isLoggerMuted(log.logger)" @click.stop="muteLogger(log.logger)" @keydown.stop
+                    class="row-action shrink-0" title="Mute this logger" aria-label="Mute this logger">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+                  </button>
+                </span>
+                <span class="log-message">
+                  <span class="log-text" x-text="log.message"></span>
+                  <span class="log-marks" x-show="(log.risks && log.risks.length > 0) || log.actor">
+                    <span x-show="log.risks && log.risks.length > 0" class="mark" :class="'mark-' + riskSeverity(log)" :title="riskTitle(log)" x-text="riskLabel(log)"></span>
+                    <span x-show="log.actor" class="mark" :class="log.actor && log.actor.kind === 'ai-agent' ? 'mark-ai' : 'mark-auto'" :title="actorTitle(log.actor)" x-text="actorLabel(log.actor)"></span>
                   </span>
                 </span>
-                <span x-show="!log.transactionId" class="text-slate-500">-</span>
-              </span>
-              <span class="flex-1 min-w-0 flex items-center gap-1.5">
-                <span x-show="log.risks && log.risks.length > 0" :title="riskTitle(log)"
-                  :class="{
-                    'bg-red-600 text-white': riskSeverity(log) === 'high',
-                    'bg-amber-500 text-slate-900': riskSeverity(log) === 'medium',
-                    'bg-slate-600 text-slate-100': riskSeverity(log) === 'low'
-                  }"
-                  class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold font-sans whitespace-nowrap" x-text="riskLabel(log)"></span>
-                <span x-show="log.actor" :title="actorTitle(log.actor)"
-                  :class="log.actor && log.actor.kind === 'ai-agent' ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-200 ring-1 ring-slate-500'"
-                  class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium font-sans whitespace-nowrap" x-text="actorLabel(log.actor)"></span>
-                <span class="text-slate-200 truncate" x-text="log.message"></span>
-              </span>
-            </div>
-            <!-- Expanded payload -->
-            <div x-show="log.expanded" x-transition class="bg-slate-950 border-b border-slate-700 px-4 py-3">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-[10px] font-semibold text-slate-400 uppercase">Full Payload</span>
-                <div class="flex items-center gap-3">
-                  <button x-show="log.logger && !isLoggerMuted(log.logger)" @click.stop="muteLogger(log.logger)"
-                    class="text-[10px] text-red-400 hover:text-red-300 transition-colors">Mute Logger</button>
-                  <button @click.stop="copyPayload(log)" class="text-[10px] text-slate-400 hover:text-white transition-colors">Copy JSON</button>
-                </div>
+                <span class="min-w-0">
+                  <button x-show="log.transactionId" @click.stop="traceTransaction(log)" @keydown.stop class="txn-button" :class="isTraced(log) ? 'is-traced' : ''"
+                    :title="'Trace this request: ' + log.transactionId" :aria-label="'Trace request ' + log.transactionId">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h10M4 12h16M4 18h7"/></svg>
+                    <span class="txn-id cut" x-text="log.transactionId"></span>
+                  </button>
+                </span>
               </div>
-              <div x-show="(log.risks && log.risks.length > 0) || log.actor" class="mb-3 space-y-1 font-sans">
-                <template x-for="risk in (log.risks || [])" :key="risk.id">
-                  <div class="flex items-start gap-2 text-[11px]">
-                    <span :class="{
-                        'bg-red-600 text-white': risk.severity === 'high',
-                        'bg-amber-500 text-slate-900': risk.severity === 'medium',
-                        'bg-slate-600 text-slate-100': risk.severity === 'low'
-                      }" class="shrink-0 w-14 text-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase" x-text="risk.severity"></span>
-                    <span class="text-slate-200" x-text="risk.reason"></span>
+
+              <!-- Details: the whole entry, nothing cut off -->
+              <template x-if="log.expanded">
+                <div class="detail">
+                  <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 mb-3">
+                    <div class="detail-message flex-1 min-w-[14rem]" x-text="log.message"></div>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <button @click.stop="openInspector(log)" class="link-button">Open full view</button>
+                      <button @click.stop="copyPayload(log)" class="link-button">Copy JSON</button>
+                      <button x-show="log.logger && !isLoggerMuted(log.logger)" @click.stop="muteLogger(log.logger)" class="link-button">Mute logger</button>
+                    </div>
                   </div>
-                </template>
-                <div x-show="log.actor" class="flex items-start gap-2 text-[11px]">
-                  <span class="shrink-0 w-14 text-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase bg-violet-600 text-white">Actor</span>
-                  <span class="text-slate-200"><span x-text="actorLabel(log.actor)"></span> <span class="text-slate-400 break-all" x-text="'— ' + actorTitle(log.actor)"></span></span>
+                  <div x-show="(log.risks && log.risks.length > 0) || log.actor" class="mb-3 space-y-1.5">
+                    <template x-for="risk in (log.risks || [])" :key="risk.id">
+                      <div class="flex items-start gap-2 text-xs">
+                        <span class="mark shrink-0" :class="'mark-' + risk.severity" x-text="risk.severity + ' risk'"></span>
+                        <span class="text-slate-200 pt-0.5" x-text="risk.reason"></span>
+                      </div>
+                    </template>
+                    <div x-show="log.actor" class="flex items-start gap-2 text-xs">
+                      <span class="mark shrink-0" :class="log.actor && log.actor.kind === 'ai-agent' ? 'mark-ai' : 'mark-auto'" x-text="actorLabel(log.actor)"></span>
+                      <span class="text-slate-400 pt-0.5 break-words min-w-0" x-text="actorTitle(log.actor)"></span>
+                    </div>
+                  </div>
+                  <pre class="payload is-capped" x-html="syntaxHighlight(log.payload)"></pre>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <div x-show="filteredLogs.length > visibleLogs.length" class="px-4 py-3 text-xs text-slate-400 text-center">
+            Showing the first <span class="tabular" x-text="visibleLogs.length"></span> of <span class="tabular" x-text="filteredLogs.length"></span>.
+            <button @click="showMoreRows()" class="link-button">Show more</button>
+          </div>
+
+          <div x-show="filteredLogs.length === 0" class="flex items-center justify-center h-64 px-6 text-center text-sm text-slate-400">
+            <div>
+              <p x-show="logs.length === 0 && tailing">Waiting for logs from <span x-text="activeSources.join(', ')"></span>.</p>
+              <p x-show="logs.length === 0 && !tailing">No logs loaded. Search stored logs from History, or resume live tailing.</p>
+              <p x-show="logs.length > 0">None of the <span x-text="logs.length"></span> loaded entries match the filters.
+                <button @click="clearFilters()" class="link-button">Clear filters</button></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Risk rail -->
+        <div x-show="railMarks.length > 0" class="rail" role="group" aria-label="Flagged and AI agent entries, by position in the list">
+          <template x-for="mark in railMarks" :key="mark.top">
+            <button class="rail-mark" :class="'rail-' + mark.kind" :style="{ top: mark.top + '%' }" @click="jumpToLog(mark.id)"
+              :title="railTitle(mark)" :aria-label="railTitle(mark)"></button>
+          </template>
+        </div>
+
+        <button x-show="!autoScroll && tailing" @click="resumeAutoScroll()" x-transition
+          class="absolute top-11 right-8 bg-slate-700 hover:bg-slate-600 text-ink border border-slate-600 rounded-md px-3 py-1.5 text-xs font-medium shadow-lg flex items-center gap-1">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"/></svg>
+          Latest logs
+        </button>
+      </div>
+
+      <!-- SPLITTER: drag, or use the arrow keys, to resize the trace panel -->
+      <div x-show="traceOpen && !traceFull" class="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the trace panel"
+        :aria-valuenow="traceWidthPx" :aria-valuemin="360" :aria-valuemax="Math.max(workspaceWidth - 420, 360)"
+        :class="resizing ? 'is-dragging' : ''" title="Drag to resize. Double-click to reset."
+        @pointerdown="startResize($event)" @dblclick="resetTraceWidth()" @keydown="splitterKeydown($event)"></div>
+
+      <!-- TRACE PANEL: one request end to end -->
+      <aside x-show="traceOpen" class="shrink-0 min-w-0 bg-slate-800 flex flex-col" :class="traceFull ? 'flex-1' : ''" :style="tracePaneStyle" aria-label="Request trace">
+        <template x-if="trace">
+          <div class="flex flex-col h-full min-h-0">
+            <div class="px-4 py-3 border-b border-slate-700 flex items-start justify-between gap-3 shrink-0">
+              <div class="min-w-0">
+                <h2 class="text-sm font-semibold text-ink" x-text="trace.scope === 'journey' ? 'Journey' : 'Request trace'"></h2>
+                <div class="font-mono text-xs text-accent break-all select-text mt-0.5" x-text="trace.traceId"></div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button @click="copyText(trace.traceId)" class="icon-button" :title="trace.scope === 'journey' ? 'Copy the tracking ID of this journey' : 'Copy the request ID'">Copy ID</button>
+                <button x-show="canSplit" @click="traceMaximised = !traceMaximised" class="icon-button"
+                  :title="traceMaximised ? 'Show the log list beside the trace' : 'Use the full width for the trace'"
+                  :aria-label="traceMaximised ? 'Show the log list beside the trace' : 'Use the full width for the trace'">
+                  <svg x-show="!traceMaximised" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
+                  <svg x-show="traceMaximised" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 4v4H4M16 4v4h4M8 20v-4H4M16 20v-4h4"/></svg>
+                </button>
+                <button x-ref="traceClose" @click="closeTrace()" class="icon-button" title="Close the trace (Esc)" aria-label="Close trace">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="px-4 py-1.5 border-b border-slate-700 text-xs shrink-0" role="status" aria-live="polite">
+              <span x-show="traceLoading" class="text-slate-400">Showing what is loaded. Fetching the full trace from the tenant…</span>
+              <span x-show="!traceLoading && traceError" class="text-error" x-text="'Could not fetch the full trace: ' + traceError + '. Showing only what is loaded.'"></span>
+              <span x-show="!traceLoading && !traceError && trace.complete && trace.scope !== 'journey'" class="text-ok">Full trace from the tenant, across AM and IDM.</span>
+              <span x-show="!traceLoading && !traceError && trace.complete && trace.scope === 'journey'" class="text-ok"
+                x-text="'Whole journey from the tenant: ' + (trace.requests || []).length + ((trace.requests || []).length === 1 ? ' request.' : ' requests.')"></span>
+              <span x-show="!traceLoading && !traceError && !trace.complete" class="text-warn">The tenant has not stored all of this request yet. Showing what is loaded.</span>
+              <span x-show="trace.truncated" class="text-warn"> Very large trace: only the first pages are shown.</span>
+            </div>
+
+            <div class="flex-1 min-h-0 overflow-y-auto">
+              <!-- A login is several requests. Offer the whole journey, or the way back. -->
+              <div x-show="trace.scope === 'journey' || (trace.summary && trace.summary.journeyTrackingId)" class="px-4 py-2 border-b border-slate-700 text-xs text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span x-show="trace.scope !== 'journey'">This request is one screen of a journey. A journey runs as one request for each screen.</span>
+                <button x-show="trace.scope !== 'journey'" @click="showJourney()" :disabled="traceLoading" class="control">Show the whole journey</button>
+                <span x-show="trace.scope === 'journey'">Every request of this journey, joined into one timeline.</span>
+                <button x-show="trace.scope === 'journey'" @click="showRequestOnly()" class="control">Show only the request I opened</button>
+              </div>
+
+              <template x-if="trace.summary">
+                <div class="px-4 py-3 border-b border-slate-700 space-y-3">
+                  <dl class="fields">
+                    <div><dt>Duration</dt><dd x-text="formatDuration(trace.summary.durationMs)"></dd></div>
+                    <div x-show="trace.scope === 'journey'"><dt>Requests</dt><dd x-text="trace.requests ? trace.requests.length : ''"></dd></div>
+                    <div><dt>Events</dt><dd><span x-text="trace.summary.eventCount"></span><span x-show="trace.summary.problems > 0" class="text-warn" x-text="', ' + trace.summary.problems + ' warnings or errors'"></span></dd></div>
+                    <div><dt>Who</dt><dd x-text="trace.summary.principals.join(', ') || '-'"></dd></div>
+                    <div><dt>From</dt><dd class="is-code" x-text="trace.summary.clientAddresses.join(', ') || '-'"></dd></div>
+                  </dl>
+
+                  <div x-show="trace.summary.request && trace.scope !== 'journey'" class="font-mono text-xs text-slate-200 break-all select-text">
+                    <span class="text-slate-400" x-text="trace.summary.request && trace.summary.request.method"></span>
+                    <span x-text="trace.summary.request && trace.summary.request.path"></span>
+                    <span x-show="trace.summary.request && trace.summary.request.status" class="text-ink font-medium" x-text="trace.summary.request && ('→ ' + trace.summary.request.status)"></span>
+                    <span x-show="trace.summary.request && trace.summary.request.elapsedMs !== null" class="text-slate-400" x-text="trace.summary.request && ('(' + formatDuration(trace.summary.request.elapsedMs) + ')')"></span>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <template x-for="(journey, journeyIndex) in trace.summary.journeys" :key="journeyIndex">
+                      <span class="mark" :class="journey.outcome === 'FAILED' ? 'mark-high' : 'mark-ok'" x-text="'Journey ' + (journey.tree || '?') + ': ' + journey.outcome.toLowerCase()"></span>
+                    </template>
+                    <span x-show="trace.summary.actor" class="mark" :class="trace.summary.actor && trace.summary.actor.kind === 'ai-agent' ? 'mark-ai' : 'mark-auto'"
+                      x-text="actorLabel(trace.summary.actor)" :title="actorTitle(trace.summary.actor)"></span>
+                    <template x-for="source in trace.summary.sources" :key="source.source">
+                      <span class="mark mark-plain" x-text="shortSource(source.source) + ' × ' + source.count"></span>
+                    </template>
+                  </div>
+
+                  <div x-show="trace.summary.risks.length > 0" class="space-y-1.5">
+                    <template x-for="risk in trace.summary.risks" :key="risk.id">
+                      <div class="flex items-start gap-2 text-xs">
+                        <span class="mark shrink-0" :class="'mark-' + risk.severity" x-text="risk.severity + ' risk'"></span>
+                        <span class="text-slate-200 pt-0.5" x-text="risk.reason"></span>
+                      </div>
+                    </template>
+                  </div>
+
+                </div>
+              </template>
+
+              <!-- The journey node by node -->
+              <div x-show="journeyStepRows.length > 0" class="px-4 py-3 border-b border-slate-700">
+                <h3 class="text-xs font-medium text-slate-400 mb-2">Journey steps</h3>
+                <ol class="steps">
+                  <template x-for="(step, stepIndex) in journeyStepRows" :key="stepIndex">
+                    <li :class="step.pause ? 'step-pause' : (step.final ? 'step is-final' : 'step')">
+                      <template x-if="step.pause"><span x-text="step.text"></span></template>
+                      <template x-if="!step.pause">
+                        <div class="step-body">
+                          <span class="step-number tabular" x-text="step.number"></span>
+                          <span class="step-name">
+                            <span x-text="step.final ? ('Journey ' + (step.tree || '') + ' finished') : step.node"></span>
+                            <span x-show="!step.final && step.nodeType && step.nodeType !== step.node" class="step-type" x-text="step.nodeType"></span>
+                          </span>
+                          <span class="mark" :class="stepOutcomeClass(step)" x-text="step.outcome || 'no outcome'" :title="step.final ? 'How the journey ended' : 'The outcome this node returned'"></span>
+                        </div>
+                      </template>
+                    </li>
+                  </template>
+                </ol>
+              </div>
+
+              <template x-if="trace.summary">
+                <div x-show="trace.summary.trackingIds.length > 0" class="px-4 py-3 border-b border-slate-700 text-xs">
+                <div class="text-slate-400 mb-1">Session and tokens used. Choose one to list every loaded request that used it.</div>
+                <div class="flex flex-wrap gap-1.5">
+                  <template x-for="trackingId in trace.summary.trackingIds" :key="trackingId">
+                    <button @click="followSession(trackingId)" class="control font-mono font-normal break-all text-left h-auto" x-text="trackingId"></button>
+                  </template>
                 </div>
               </div>
-              <pre class="text-[11px] text-slate-300 whitespace-pre-wrap break-all max-h-96 overflow-y-auto" x-html="syntaxHighlight(log.payload)"></pre>
+              </template>
+
+              <div x-show="trace.events.length === 0 && !traceLoading" class="p-8 text-center text-slate-400 text-sm">No log entries found for this request.</div>
+              <template x-for="(event, index) in trace.events" :key="index">
+                <div>
+                  <div x-show="requestHeading(event, index)" class="request-heading">
+                    <span x-text="requestHeading(event, index)"></span>
+                    <span class="font-mono text-slate-500 break-all" x-text="event.traceId"></span>
+                  </div>
+                  <div class="trace-row" role="button" tabindex="0" :aria-expanded="event.expanded ? 'true' : 'false'"
+                    :class="[sourceClass(event.source), rowTone(event)]"
+                    @click="event.expanded = !event.expanded" @keydown.enter.prevent="event.expanded = !event.expanded" @keydown.space.prevent="event.expanded = !event.expanded">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      <span class="font-mono tabular text-ink font-medium" x-text="formatOffset(event.offsetMs)" title="Time since the first event of the request"></span>
+                      <span class="source-name" x-text="shortSource(event.source)"></span>
+                      <span x-show="index > 0 && !requestHeading(event, index)" class="font-mono tabular text-slate-400" x-text="formatDuration(event.stepMs) + ' after previous'"></span>
+                      <span x-show="index === slowestTraceStep" class="text-warn">longest wait</span>
+                      <span x-show="event.risks && event.risks.length > 0" class="mark" :class="'mark-' + riskSeverity(event)" :title="riskTitle(event)" x-text="riskLabel(event)"></span>
+                    </div>
+                    <div class="trace-text mt-1" x-text="event.message"></div>
+                    <div class="time-track" aria-hidden="true">
+                      <span class="time-bar" :class="index === slowestTraceStep ? 'is-slowest' : ''" :style="traceBarStyle(event)"></span>
+                    </div>
+                  </div>
+                  <template x-if="event.expanded">
+                    <div class="detail">
+                      <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 mb-3">
+                        <div class="text-xs text-slate-400 break-all min-w-0 flex-1 select-text">
+                          <span x-text="formatDateTime(event.timestamp)"></span>, <span x-text="event.logger || event.source"></span>, <span x-text="event.transactionId"></span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <button @click.stop="openInspector(event)" class="link-button">Open full view</button>
+                          <button @click.stop="copyPayload(event)" class="link-button">Copy JSON</button>
+                        </div>
+                      </div>
+                      <pre class="payload is-capped" x-html="syntaxHighlight(event.payload)"></pre>
+                    </div>
+                  </template>
+                </div>
+              </template>
             </div>
           </div>
         </template>
-
-        <!-- Empty state -->
-        <div x-show="filteredLogs.length === 0 && tailing" class="flex items-center justify-center h-64 text-slate-500 text-sm">
-          <div class="text-center">
-            <svg class="w-12 h-12 mx-auto mb-3 opacity-50 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-            <p>Waiting for logs...</p>
-            <p class="text-xs text-slate-600 mt-1">Tailing <span x-text="activeSources.join(', ')"></span></p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Auto-scroll resume button -->
-      <button x-show="!autoScroll && tailing" @click="resumeAutoScroll()" x-transition
-        class="absolute top-4 right-4 bg-ping-orange hover:bg-orange-600 text-white rounded-full px-4 py-2 text-xs font-medium shadow-lg transition-colors flex items-center gap-1">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"/></svg>
-        Latest logs
-      </button>
+      </aside>
     </div>
 
     <!-- STATUS BAR -->
-    <footer class="bg-slate-800 border-t border-slate-700 px-4 py-1.5 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
-      <div class="flex items-center gap-4">
-        <span>Logs: <span class="text-white" x-text="filteredLogs.length"></span> shown (<span x-text="logs.length"></span> total)</span>
-        <span x-show="tailing" class="flex items-center gap-1">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-          Tailing
-        </span>
-        <span x-show="!tailing" class="flex items-center gap-1 text-amber-400">
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-          Historical
-        </span>
-        <button x-show="riskyLogCount > 0" @click="riskFilter = riskFilter === 'ANY' ? 'ALL' : 'ANY'" :aria-pressed="riskFilter === 'ANY' ? 'true' : 'false'" class="flex items-center gap-1 text-red-300 hover:text-white" title="Show only rows with a risk">
-          <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+    <footer class="bg-slate-800 border-t border-slate-700 px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-slate-400 shrink-0">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span><span class="text-ink tabular" x-text="filteredLogs.length"></span> shown of <span class="tabular" x-text="logs.length"></span> loaded</span>
+        <span x-show="tailing && !paused" class="text-ok">Live</span>
+        <span x-show="tailing && paused" class="text-warn">Paused</span>
+        <span x-show="!tailing" class="text-warn">Stored logs</span>
+        <button x-show="riskyLogCount > 0" @click="riskFilter = riskFilter === 'ANY' ? 'ALL' : 'ANY'" :aria-pressed="riskFilter === 'ANY' ? 'true' : 'false'" class="text-error font-medium hover:underline" title="Show only flagged entries">
           <span x-text="riskyLogCount + ' flagged'"></span>
         </button>
-        <button x-show="agentLogCount > 0" @click="actorFilter = actorFilter === 'AI' ? 'ALL' : 'AI'" :aria-pressed="actorFilter === 'AI' ? 'true' : 'false'" class="flex items-center gap-1 text-violet-300 hover:text-white" title="Show only rows from AI agents">
-          <span class="w-1.5 h-1.5 rounded-full bg-violet-500"></span>
+        <button x-show="agentLogCount > 0" @click="actorFilter = actorFilter === 'AI' ? 'ALL' : 'AI'" :aria-pressed="actorFilter === 'AI' ? 'true' : 'false'" class="text-ai font-medium hover:underline" title="Show only entries from AI agents">
           <span x-text="agentLogCount + ' from AI agents'"></span>
         </button>
-        <span x-show="paused" class="flex items-center gap-1 text-yellow-400">
-          <span class="w-1.5 h-1.5 rounded-full bg-yellow-500"></span>
-          Paused
-        </span>
       </div>
-      <div class="flex items-center gap-4">
-        <span x-show="rateLimit.limit > 0">Rate: <span class="text-white" x-text="rateLimit.remaining"></span>/<span x-text="rateLimit.limit"></span></span>
-        <span>Poll: <span class="text-white" x-text="pollFrequency + 's'"></span></span>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span>Raw logs may contain sensitive tenant data</span>
+        <span x-show="rateLimit.limit > 0"><span class="text-ink tabular" x-text="rateLimit.remaining"></span> of <span class="tabular" x-text="rateLimit.limit"></span> tenant requests left this minute</span>
+        <span>Checking every <span class="text-ink tabular" x-text="pollFrequency + 's'"></span></span>
       </div>
     </footer>
   </div>
 
   <!-- SETTINGS PANEL (slide-over) -->
   <div x-show="showSettings" x-transition:enter="transition ease-out duration-200" x-transition:enter-start="translate-x-full" x-transition:enter-end="translate-x-0" x-transition:leave="transition ease-in duration-150" x-transition:leave-start="translate-x-0" x-transition:leave-end="translate-x-full"
-    class="fixed top-0 right-0 h-full w-80 bg-slate-800 border-l border-slate-700 shadow-2xl z-50 overflow-y-auto">
+    class="fixed top-0 right-0 h-full w-96 max-w-full bg-slate-800 border-l border-slate-700 shadow-2xl z-50 overflow-y-auto">
     <div class="p-4">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="text-sm font-semibold text-white">Settings</h2>
-        <button @click="showSettings = false" class="text-slate-400 hover:text-white">
+        <h2 class="text-sm font-semibold text-ink">Settings</h2>
+        <button @click="showSettings = false" class="text-slate-400 hover:text-ink">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
       <div class="space-y-4">
         <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1">Poll Frequency: <span x-text="pollFrequency + 's'" class="text-white"></span></label>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Poll Frequency: <span x-text="pollFrequency + 's'" class="text-ink"></span></label>
           <input type="range" x-model.number="pollFrequency" min="2" max="30" step="1" class="w-full accent-ping-orange">
-          <div class="flex justify-between text-[10px] text-slate-500"><span>2s</span><span>30s</span></div>
+          <div class="flex justify-between text-[11px] text-slate-500"><span>2s</span><span>30s</span></div>
         </div>
         <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1">Max Log Buffer: <span x-text="maxLogBuffer" class="text-white"></span></label>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Max Log Buffer: <span x-text="maxLogBuffer" class="text-ink"></span></label>
           <input type="range" x-model.number="maxLogBuffer" min="1000" max="10000" step="1000" class="w-full accent-ping-orange">
-          <div class="flex justify-between text-[10px] text-slate-500"><span>1K</span><span>10K</span></div>
+          <div class="flex justify-between text-[11px] text-slate-500"><span>1K</span><span>10K</span></div>
         </div>
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" x-model="autoScroll" class="rounded border-slate-500 bg-slate-900 text-ping-orange focus:ring-ping-orange">
@@ -536,14 +637,14 @@
       <!-- Noise Categories (expandable) -->
       <div class="mt-4 pt-4 border-t border-slate-600">
         <div class="flex items-center justify-between mb-2">
-          <h3 class="text-xs font-semibold text-ping-orange">Noise Categories</h3>
-          <span class="text-[10px] text-slate-500" x-text="enabledNoiseCategoryCount + '/' + totalNoiseCategoryCount + ' enabled'"></span>
+          <h3 class="text-xs font-semibold text-ink">Noise Categories</h3>
+          <span class="text-[11px] text-slate-500" x-text="enabledNoiseCategoryCount + '/' + totalNoiseCategoryCount + ' enabled'"></span>
         </div>
-        <p class="text-[10px] text-slate-500 mb-2">Categories of loggers filtered from results. Expand to see individual loggers in each category.</p>
+        <p class="text-[11px] text-slate-500 mb-2">Categories of loggers filtered from results. Expand to see individual loggers in each category.</p>
 
-        <template x-for="[level, label, color] in [['high', 'HIGH NOISE', 'text-red-400'], ['medium', 'MEDIUM NOISE', 'text-yellow-400'], ['low', 'LOW NOISE', 'text-blue-400'], ['idm', 'IDM', 'text-cyan-400']]" :key="level">
+        <template x-for="[level, label, color] in [['high', 'High noise', 'text-slate-400'], ['medium', 'Medium noise', 'text-slate-400'], ['low', 'Low noise', 'text-slate-400'], ['idm', 'IDM', 'text-slate-400']]" :key="level">
           <div x-show="(noiseCategoriesByLevel[level] || []).length > 0" class="mb-2">
-            <div class="text-[9px] font-semibold uppercase tracking-wider mb-1" :class="color" x-text="label"></div>
+            <div class="text-xs font-semibold mb-1" :class="color" x-text="label"></div>
             <template x-for="cat in (noiseCategoriesByLevel[level] || [])" :key="cat.id">
               <div class="mb-1" x-data="{ expanded: false }">
                 <div class="flex items-center gap-2 py-0.5 group">
@@ -551,9 +652,9 @@
                     @change="toggleNoiseCategory(cat.id)"
                     class="rounded border-slate-500 bg-slate-900 text-ping-orange focus:ring-ping-orange w-3 h-3">
                   <button @click="expanded = !expanded" class="flex-1 flex items-center justify-between min-w-0">
-                    <span class="text-[11px] text-slate-300 truncate" x-text="cat.name" :title="cat.description"></span>
+                    <span class="text-xs text-slate-300 text-left" x-text="cat.name" :title="cat.description"></span>
                     <div class="flex items-center gap-1 shrink-0 ml-1">
-                      <span class="text-[9px] text-slate-500" x-text="'(' + getCategoryLoggerCount(cat) + ')'"></span>
+                      <span class="text-xs text-slate-500" x-text="getCategoryLoggerCount(cat)"></span>
                       <svg class="w-3 h-3 text-slate-500 transition-transform" :class="expanded ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     </div>
                   </button>
@@ -561,12 +662,12 @@
                 <!-- Expanded logger list -->
                 <div x-show="expanded" x-transition class="ml-5 mt-1 mb-2 max-h-32 overflow-y-auto">
                   <template x-for="logger in (cat.loggers || [])" :key="logger">
-                    <div class="text-[9px] text-slate-500 py-0.5 truncate font-mono" x-text="logger" :title="logger"></div>
+                    <div class="text-[11px] text-slate-400 py-0.5 break-all font-mono" x-text="logger" :title="logger"></div>
                   </template>
                   <template x-if="cat.prefixes && cat.prefixes.length > 0">
                     <div>
                       <template x-for="prefix in cat.prefixes" :key="prefix">
-                        <div class="text-[9px] text-slate-500 py-0.5 truncate font-mono italic" x-text="prefix + '.*'" :title="'Prefix match: ' + prefix"></div>
+                        <div class="text-[11px] text-slate-400 py-0.5 break-all font-mono italic" x-text="prefix + '.*'" :title="'Prefix match: ' + prefix"></div>
                       </template>
                     </div>
                   </template>
@@ -580,45 +681,45 @@
       <!-- Custom noise filters (always visible) -->
       <div class="mt-4 pt-4 border-t border-slate-600">
         <div class="flex items-center justify-between mb-2">
-          <h3 class="text-xs font-semibold text-red-400">Muted Loggers</h3>
-          <span x-show="customNoiseLoggers.length > 0" class="text-[10px] text-slate-500" x-text="customNoiseLoggers.length + ' muted'"></span>
+          <h3 class="text-xs font-semibold text-ink">Muted Loggers</h3>
+          <span x-show="customNoiseLoggers.length > 0" class="text-[11px] text-slate-500" x-text="customNoiseLoggers.length + ' muted'"></span>
         </div>
-        <p class="text-[10px] text-slate-500 mb-2">Add logger names to always hide from results. You can also hover a logger name in the log viewer and click the mute icon.</p>
+        <p class="text-[11px] text-slate-500 mb-2">Add logger names to always hide from results. You can also hover a logger name in the log viewer and click the mute icon.</p>
         <!-- Manual add input -->
         <div class="flex gap-1 mb-2" x-data="{ newLogger: '' }">
           <input type="text" x-model="newLogger" placeholder="e.g. org.forgerock.openam.core.rest..."
             @keydown.enter="if(newLogger.trim()) { muteLogger(newLogger.trim()); newLogger = ''; }"
-            class="flex-1 bg-slate-900 border border-slate-600 rounded px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:ring-1 focus:ring-ping-orange focus:outline-none">
+            class="flex-1 bg-slate-900 border border-slate-600 rounded px-2 py-1 text-[11px] text-ink placeholder-slate-500 focus:ring-1 focus:ring-ping-orange focus:outline-none">
           <button @click="if(newLogger.trim()) { muteLogger(newLogger.trim()); newLogger = ''; }"
-            class="bg-slate-700 hover:bg-slate-600 text-slate-300 rounded px-2 py-1 text-[10px] shrink-0">Add</button>
+            class="bg-slate-700 hover:bg-slate-600 text-slate-300 rounded px-2 py-1 text-[11px] shrink-0">Add</button>
         </div>
         <!-- Muted list -->
         <div x-show="customNoiseLoggers.length > 0" class="space-y-1 max-h-48 overflow-y-auto">
           <template x-for="(logger, idx) in customNoiseLoggers" :key="idx">
             <div class="flex items-center justify-between bg-slate-900 rounded px-2 py-1 group">
-              <span class="text-[10px] text-slate-300 truncate" x-text="logger" :title="logger"></span>
-              <button @click="unmuteLogger(logger)" class="text-[10px] text-slate-500 hover:text-emerald-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-2">Unmute</button>
+              <span class="text-[11px] text-slate-300 break-all font-mono" x-text="logger" :title="logger"></span>
+              <button @click="unmuteLogger(logger)" class="text-[11px] text-slate-500 hover:text-ok shrink-0 ml-2 underline">Unmute</button>
             </div>
           </template>
         </div>
-        <div x-show="customNoiseLoggers.length === 0" class="text-[10px] text-slate-600 italic">No custom muted loggers</div>
+        <div x-show="customNoiseLoggers.length === 0" class="text-[11px] text-slate-500 italic">No custom muted loggers</div>
         <button x-show="customNoiseLoggers.length > 0" @click="customNoiseLoggers = []; localStorage.setItem('aic-sentinel-custom-noise', '[]')"
-          class="text-[10px] text-slate-500 hover:text-red-400 mt-2">Clear all</button>
+          class="text-[11px] text-slate-500 hover:text-error mt-2">Clear all</button>
       </div>
 
 
 
-      <p class="text-[10px] text-slate-600 mt-6 text-center cursor-default select-none" @click="handleVersionClick()" x-text="'v1.0.0'"></p>
+      <p class="text-[11px] text-slate-500 mt-6 text-center cursor-default select-none" @click="handleVersionClick()" x-text="'v1.0.0'"></p>
     </div>
   </div>
 
   <!-- HISTORY PANEL (slide-over) -->
   <div x-show="showHistory" x-transition:enter="transition ease-out duration-200" x-transition:enter-start="translate-x-full" x-transition:enter-end="translate-x-0" x-transition:leave="transition ease-in duration-150" x-transition:leave-start="translate-x-0" x-transition:leave-end="translate-x-full"
-    class="fixed top-0 right-0 h-full w-96 bg-slate-800 border-l border-slate-700 shadow-2xl z-50 overflow-y-auto">
+    class="fixed top-0 right-0 h-full w-96 max-w-full bg-slate-800 border-l border-slate-700 shadow-2xl z-50 overflow-y-auto">
     <div class="p-4">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="text-sm font-semibold text-white">Historical Search</h2>
-        <button @click="showHistory = false" class="text-slate-400 hover:text-white">
+        <h2 class="text-sm font-semibold text-ink">Historical Search</h2>
+        <button @click="showHistory = false" class="text-slate-400 hover:text-ink">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
@@ -638,28 +739,28 @@
         <div>
           <label class="block text-xs font-medium text-slate-300 mb-1">Start Date & Time</label>
           <input type="datetime-local" x-model="historyStart" step="1"
-            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-2 focus:ring-ping-orange">
+            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-ink focus:ring-2 focus:ring-ping-orange">
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-300 mb-1">End Date & Time</label>
           <input type="datetime-local" x-model="historyEnd" step="1"
-            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-2 focus:ring-ping-orange">
+            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-ink focus:ring-2 focus:ring-ping-orange">
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-300 mb-1">Transaction ID (optional)</label>
           <input type="text" x-model="historyTxnId" placeholder="Filter by transaction ID"
-            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:ring-2 focus:ring-ping-orange">
+            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-ink placeholder-slate-500 focus:ring-2 focus:ring-ping-orange">
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-300 mb-1">Query Filter (optional)</label>
           <input type="text" x-model="historyQueryFilter" placeholder="/payload/level eq &quot;ERROR&quot;"
-            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:ring-2 focus:ring-ping-orange">
+            class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-ink placeholder-slate-500 focus:ring-2 focus:ring-ping-orange">
         </div>
 
-        <div x-show="historyError" class="bg-red-900/30 border border-red-800 rounded-lg px-3 py-2 text-xs text-red-300" x-text="historyError"></div>
+        <div x-show="historyError" class="notice-error rounded-lg px-3 py-2 text-xs" x-text="historyError"></div>
 
         <button @click="searchHistory()" :disabled="historyLoading"
-          class="w-full bg-ping-orange hover:bg-orange-600 disabled:opacity-50 text-white font-medium rounded-lg px-4 py-2 text-xs transition-colors">
+          class="w-full bg-orange-700 hover:bg-orange-800 disabled:opacity-50 text-white font-medium rounded-lg px-4 py-2 text-xs transition-colors">
           <span x-show="!historyLoading">Search</span>
           <span x-show="historyLoading" class="flex items-center justify-center gap-2">
             <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
@@ -673,176 +774,71 @@
         </button>
 
         <button x-show="!tailing" @click="resumeTailing()"
-          class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg px-4 py-2 text-xs transition-colors">
+          class="w-full bg-emerald-700 hover:bg-emerald-600 text-white font-medium rounded-lg px-4 py-2 text-xs transition-colors">
           Resume Live Tailing
         </button>
       </div>
     </div>
   </div>
 
-  <!-- TRACE VIEW (slide-over): one request end to end -->
-  <div x-show="showTrace" x-transition.opacity class="fixed inset-0 z-40 flex justify-end">
-    <div class="absolute inset-0 bg-black/60" @click="closeTrace()"></div>
-    <aside class="relative w-full max-w-4xl h-full bg-slate-900 border-l border-slate-700 shadow-2xl flex flex-col" role="dialog" aria-modal="true" aria-label="Request trace">
-      <template x-if="trace">
+  <!-- FULL VIEW: one log entry with all of its data -->
+  <div x-show="inspected" x-transition.opacity class="fixed inset-0 z-50 flex p-3 sm:p-6 bg-black/60" @click.self="closeInspector()">
+    <section class="flex-1 min-w-0 flex flex-col bg-slate-800 border border-slate-600 rounded-lg shadow-2xl overflow-hidden" role="dialog" aria-modal="true" aria-label="Log entry">
+      <template x-if="inspected">
         <div class="flex flex-col h-full min-h-0">
-          <!-- Header -->
-          <div class="px-5 py-3 border-b border-slate-700 flex items-start justify-between gap-4 shrink-0">
+          <div class="px-5 py-3 border-b border-slate-700 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0">
             <div class="min-w-0">
-              <h2 class="text-sm font-semibold text-white">Request trace</h2>
-              <div class="flex items-center gap-2 mt-0.5">
-                <span class="font-mono text-xs text-slate-300 truncate" x-text="trace.traceId"></span>
-                <button @click="copyText(trace.traceId)" class="text-[10px] text-slate-400 hover:text-white shrink-0">Copy ID</button>
-              </div>
+              <h2 class="text-sm font-semibold text-ink">Log entry</h2>
+              <div class="text-xs text-slate-400"><span x-text="formatDateTime(inspected.timestamp)"></span>, <span x-text="inspected.source"></span></div>
             </div>
-            <button x-ref="traceClose" @click="closeTrace()" class="p-1.5 rounded text-slate-300 hover:text-white hover:bg-slate-700 focus:ring-2 focus:ring-ping-orange shrink-0" title="Close (Esc)" aria-label="Close trace">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button @click="inspectorWrap = !inspectorWrap" class="control" :class="inspectorWrap ? 'is-on' : ''" :aria-pressed="inspectorWrap ? 'true' : 'false'"
+                title="Off: one line per line, scroll sideways for long values">Wrap lines</button>
+              <button @click="copyPayload(inspected)" class="control">Copy JSON</button>
+              <button x-show="inspected.transactionId" @click="traceFromInspector()" class="control">Trace this request</button>
+              <button x-ref="inspectorClose" @click="closeInspector()" class="icon-button" title="Close (Esc)" aria-label="Close log entry">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+              </button>
+            </div>
           </div>
-
-          <!-- Status line -->
-          <div class="px-5 py-1.5 border-b border-slate-800 text-[11px] shrink-0" role="status" aria-live="polite">
-            <span x-show="traceLoading" class="text-slate-400 flex items-center gap-2">
-              <svg class="animate-spin h-3 w-3" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-              Showing what is on screen. Fetching the full trace from the tenant...
-            </span>
-            <span x-show="!traceLoading && traceError" class="text-red-300" x-text="'Could not fetch the full trace: ' + traceError + '. Showing only what is on screen.'"></span>
-            <span x-show="!traceLoading && !traceError && trace.complete" class="text-emerald-300">Full trace from the tenant, across AM and IDM.</span>
-            <span x-show="!traceLoading && !traceError && !trace.complete" class="text-amber-300">The tenant has not stored all of this request yet. Showing what is on screen.</span>
-            <span x-show="trace.truncated" class="text-amber-300 ml-2">Very large trace: only the first pages are shown.</span>
-          </div>
-
-          <!-- Summary -->
-          <template x-if="trace.summary">
-            <div class="px-5 py-3 border-b border-slate-700 shrink-0 space-y-3">
-              <div class="grid grid-cols-4 gap-3 text-xs">
-                <div>
-                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Duration</div>
-                  <div class="text-white font-semibold" x-text="formatDuration(trace.summary.durationMs)"></div>
+          <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+            <div class="detail-message" x-text="inspected.message"></div>
+            <dl class="fields">
+              <div><dt>Time</dt><dd class="is-code" x-text="inspected.timestamp"></dd></div>
+              <div><dt>Source</dt><dd x-text="inspected.source"></dd></div>
+              <div><dt>Level</dt><dd x-text="inspected.level || '-'"></dd></div>
+              <div><dt>Logger</dt><dd class="is-code" x-text="inspected.logger || '-'"></dd></div>
+              <div><dt>Request (transaction) ID</dt><dd class="is-code" x-text="inspected.transactionId || '-'"></dd></div>
+              <div x-show="inspected.trackingIds && inspected.trackingIds.length > 0"><dt>Session and tokens</dt><dd class="is-code" x-text="(inspected.trackingIds || []).join(', ')"></dd></div>
+            </dl>
+            <div x-show="(inspected.risks && inspected.risks.length > 0) || inspected.actor" class="space-y-1.5">
+              <template x-for="risk in (inspected.risks || [])" :key="risk.id">
+                <div class="flex items-start gap-2 text-xs">
+                  <span class="mark shrink-0" :class="'mark-' + risk.severity" x-text="risk.severity + ' risk'"></span>
+                  <span class="text-slate-200 pt-0.5" x-text="risk.reason"></span>
                 </div>
-                <div>
-                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Events</div>
-                  <div class="text-white font-semibold"><span x-text="trace.summary.eventCount"></span>
-                    <span x-show="trace.summary.problems > 0" class="text-yellow-400 font-normal" x-text="'(' + trace.summary.problems + ' warnings or errors)'"></span></div>
-                </div>
-                <div class="min-w-0">
-                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Who</div>
-                  <div class="text-white truncate" x-text="trace.summary.principals.join(', ') || '-'" :title="trace.summary.principals.join(', ')"></div>
-                </div>
-                <div class="min-w-0">
-                  <div class="text-[10px] uppercase tracking-wider text-slate-400">From</div>
-                  <div class="text-white font-mono truncate" x-text="trace.summary.clientAddresses.join(', ') || '-'"></div>
-                </div>
-              </div>
-
-              <div x-show="trace.summary.request" class="text-xs font-mono flex items-center gap-2 min-w-0">
-                <span class="text-slate-400 shrink-0" x-text="trace.summary.request && trace.summary.request.method"></span>
-                <span class="text-slate-200 truncate" x-text="trace.summary.request && trace.summary.request.path" :title="trace.summary.request && trace.summary.request.path"></span>
-                <span x-show="trace.summary.request && trace.summary.request.status" class="shrink-0 text-white" x-text="trace.summary.request && ('-> ' + trace.summary.request.status)"></span>
-                <span x-show="trace.summary.request && trace.summary.request.elapsedMs !== null" class="shrink-0 text-slate-400" x-text="trace.summary.request && ('(' + formatDuration(trace.summary.request.elapsedMs) + ')')"></span>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <template x-for="(journey, journeyIndex) in trace.summary.journeys" :key="journeyIndex">
-                  <span :class="journey.outcome === 'FAILED' ? 'bg-red-950 text-red-200 ring-1 ring-red-700' : 'bg-emerald-950 text-emerald-200 ring-1 ring-emerald-700'"
-                    class="rounded px-1.5 py-0.5" x-text="'Journey ' + (journey.tree || '?') + ': ' + journey.outcome"></span>
-                </template>
-                <span x-show="trace.summary.actor"
-                  :class="trace.summary.actor && trace.summary.actor.kind === 'ai-agent' ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-200 ring-1 ring-slate-500'"
-                  class="rounded px-1.5 py-0.5" x-text="actorLabel(trace.summary.actor)" :title="actorTitle(trace.summary.actor)"></span>
-                <template x-for="source in trace.summary.sources" :key="source.source">
-                  <span class="rounded px-1.5 py-0.5 bg-slate-800 text-slate-300" x-text="source.source + ' x' + source.count"></span>
-                </template>
-              </div>
-
-              <div x-show="trace.summary.risks.length > 0" class="space-y-1">
-                <template x-for="risk in trace.summary.risks" :key="risk.id">
-                  <div class="flex items-start gap-2 text-[11px]">
-                    <span :class="{
-                        'bg-red-600 text-white': risk.severity === 'high',
-                        'bg-amber-500 text-slate-900': risk.severity === 'medium',
-                        'bg-slate-600 text-slate-100': risk.severity === 'low'
-                      }" class="shrink-0 w-14 text-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase" x-text="risk.severity"></span>
-                    <span class="text-slate-200" x-text="risk.reason"></span>
-                  </div>
-                </template>
-              </div>
-
-              <div x-show="trace.summary.trackingIds.length > 0" class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span class="text-slate-400" title="Tracking IDs alias the session and tokens used by this request">Session and tokens:</span>
-                <template x-for="trackingId in trace.summary.trackingIds" :key="trackingId">
-                  <button @click="followSession(trackingId)" class="font-mono rounded px-1.5 py-0.5 bg-slate-800 text-slate-200 hover:bg-ping-orange hover:text-white transition-colors"
-                    :title="'Show every loaded request that used ' + trackingId" x-text="trackingId.substring(0, 12) + (trackingId.length > 12 ? '...' : '')"></button>
-                </template>
+              </template>
+              <div x-show="inspected.actor" class="flex items-start gap-2 text-xs">
+                <span class="mark shrink-0" :class="inspected.actor && inspected.actor.kind === 'ai-agent' ? 'mark-ai' : 'mark-auto'" x-text="actorLabel(inspected.actor)"></span>
+                <span class="text-slate-400 pt-0.5 break-words min-w-0" x-text="actorTitle(inspected.actor)"></span>
               </div>
             </div>
-          </template>
-
-          <!-- Timeline -->
-          <div class="flex-1 min-h-0 overflow-y-auto font-mono text-xs">
-            <div class="sticky top-0 z-10 bg-slate-800 border-b border-slate-700 px-5 py-1.5 flex items-center gap-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              <span class="w-16 text-right" title="Time since the first event of the request">Elapsed</span>
-              <span class="w-14 text-right" title="Time since the previous event">Step</span>
-              <span class="w-24">Source</span>
-              <span class="flex-1">Event</span>
+            <div class="bg-slate-950 border border-slate-700 rounded-md p-3">
+              <pre class="payload" :class="inspectorWrap ? '' : 'is-unwrapped'" x-html="syntaxHighlight(inspected.payload)"></pre>
             </div>
-            <div x-show="trace.events.length === 0 && !traceLoading" class="p-8 text-center text-slate-500 font-sans text-sm">No log entries found for this request.</div>
-            <template x-for="(event, index) in trace.events" :key="index">
-              <div class="border-b border-slate-800">
-                <div @click="event.expanded = !event.expanded" @keydown.enter.prevent="event.expanded = !event.expanded" @keydown.space.prevent="event.expanded = !event.expanded"
-                  role="button" tabindex="0" :aria-expanded="event.expanded ? 'true' : 'false'"
-                  :class="{
-                    'border-l-2 border-red-500 bg-red-950/20': event.level === 'ERROR' || (event.risks && event.risks.length > 0 && event.risks[0].severity === 'high'),
-                    'border-l-2 border-yellow-500 bg-yellow-950/10': event.level === 'WARNING' || event.level === 'WARN',
-                    'border-l-2 border-transparent hover:bg-slate-800/50': event.level !== 'ERROR' && event.level !== 'WARNING' && event.level !== 'WARN'
-                  }"
-                  class="px-5 py-1.5 cursor-pointer">
-                  <div class="flex items-center gap-3">
-                    <span class="w-16 shrink-0 text-right text-ping-orange" x-text="formatOffset(event.offsetMs)"></span>
-                    <span class="w-14 shrink-0 text-right text-slate-400" x-text="index === 0 ? '' : formatDuration(event.stepMs)"></span>
-                    <span class="w-24 shrink-0">
-                      <span :class="event.source.startsWith('am-') ? 'bg-amber-700 text-amber-100' : 'bg-cyan-700 text-cyan-100'"
-                        class="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium uppercase" x-text="formatSource(event.source)"></span>
-                    </span>
-                    <span class="flex-1 min-w-0 flex items-center gap-1.5">
-                      <span x-show="event.risks && event.risks.length > 0" :title="riskTitle(event)"
-                        :class="{
-                          'bg-red-600 text-white': riskSeverity(event) === 'high',
-                          'bg-amber-500 text-slate-900': riskSeverity(event) === 'medium',
-                          'bg-slate-600 text-slate-100': riskSeverity(event) === 'low'
-                        }"
-                        class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold font-sans whitespace-nowrap" x-text="riskLabel(event)"></span>
-                      <span class="text-slate-200 truncate" x-text="event.message" :title="event.message"></span>
-                    </span>
-                  </div>
-                  <!-- Position of this event along the request -->
-                  <div class="relative h-1 mt-1.5 ml-[14.75rem] rounded bg-slate-800">
-                    <span class="absolute top-0 h-1 w-1.5 -ml-0.5 rounded bg-ping-orange" :style="traceMarkerStyle(event)"></span>
-                  </div>
-                </div>
-                <div x-show="event.expanded" class="bg-slate-950 px-5 py-3">
-                  <div class="flex items-center justify-between mb-2 font-sans">
-                    <span class="text-[10px] text-slate-400"><span x-text="formatDateTime(event.timestamp)"></span> · <span x-text="event.logger"></span> · <span x-text="event.transactionId"></span></span>
-                    <button @click.stop="copyPayload(event)" class="text-[10px] text-slate-400 hover:text-white transition-colors">Copy JSON</button>
-                  </div>
-                  <pre class="text-[11px] text-slate-300 whitespace-pre-wrap break-all max-h-96 overflow-y-auto" x-html="syntaxHighlight(event.payload)"></pre>
-                </div>
-              </div>
-            </template>
           </div>
         </div>
       </template>
-    </aside>
+    </section>
   </div>
-
   <!-- EXPORT MODAL -->
-  <div x-show="showExport" x-transition class="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+  <div x-show="showExport" x-transition class="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
     <div @click.away="showExport = false" class="bg-slate-800 rounded-xl border border-slate-700 shadow-2xl p-6 w-96">
-      <h2 class="text-sm font-semibold text-white mb-4">Export Logs</h2>
+      <h2 class="text-sm font-semibold text-ink mb-4">Export Logs</h2>
       <div class="space-y-3">
         <div>
           <label class="block text-xs font-medium text-slate-300 mb-1">Format</label>
-          <select x-model="exportFormat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-2 focus:ring-ping-orange">
+          <select x-model="exportFormat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-ink focus:ring-2 focus:ring-ping-orange">
             <option value="json">JSON (Pretty)</option>
             <option value="text">Human-Readable Text</option>
             <option value="csv">CSV</option>
@@ -850,16 +846,16 @@
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-300 mb-1">Scope</label>
-          <select x-model="exportScope" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-2 focus:ring-ping-orange">
+          <select x-model="exportScope" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-ink focus:ring-2 focus:ring-ping-orange">
             <option value="filtered">Visible/Filtered Logs</option>
             <option value="all">All Logs</option>
           </select>
         </div>
-        <p class="text-[10px] text-slate-400">
+        <p class="text-[11px] text-slate-400">
           <span x-text="(exportScope === 'filtered' ? filteredLogs.length : logs.length) + ' entries'"></span> will be exported
         </p>
         <div class="flex gap-2">
-          <button @click="exportLogs()" class="flex-1 bg-ping-orange hover:bg-orange-600 text-white font-medium rounded-lg px-4 py-2 text-xs transition-colors">Download</button>
+          <button @click="exportLogs()" class="flex-1 bg-orange-700 hover:bg-orange-800 text-white font-medium rounded-lg px-4 py-2 text-xs transition-colors">Download</button>
           <button @click="showExport = false" class="flex-1 bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium rounded-lg px-4 py-2 text-xs transition-colors">Cancel</button>
         </div>
       </div>
@@ -869,6 +865,8 @@
   <!-- Scripts -->
   <script src="/js/utils/formatter.js"></script>
   <script src="/js/utils/timeUtils.js"></script>
+  <script src="/js/utils/layout.js"></script>
+  <script src="/js/utils/incidents.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>

@@ -154,7 +154,7 @@ test('history search tolerates a tenant that answers with an empty body', async 
     openClient: async () => ({ query: async () => ({ data: null }), destroy() {} })
   }, 'POST', '/logs/search', { tenantId: 'tenant-1', source: 'am-core' });
 
-  assert.deepEqual(result, { status: 200, body: { result: [] } });
+  assert.deepEqual(result, { status: 200, body: { result: [], hiddenAsNoise: 0 } });
 });
 
 const configChange = {
@@ -246,4 +246,96 @@ test('history search finds patterns whatever order the tenant returns entries in
   assert.deepEqual(rows[0].risks.map((risk) => risk.id), ['login-after-failures']);
   assert.deepEqual(rows[1].risks.map((risk) => risk.id), ['brute-force', 'failed-login']);
   assert.deepEqual(rows[5].risks.map((risk) => risk.id), ['failed-login']);
+});
+
+// One running app across several requests, for behaviour that spans them.
+async function withApp(savedTenants, run) {
+  const app = express();
+  app.use(express.json());
+  app.use(logRoutes.createRouter({ savedTenants }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const post = async (path, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  try {
+    return await run(post);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const failedLogin = (n) => ({
+  timestamp: new Date(Date.parse('2026-12-24T10:00:00Z') + n * 1000).toISOString(), source: 'am-authentication', type: 'application/json',
+  payload: { eventName: 'AM-TREE-LOGIN-COMPLETED', principal: ['jane.doe'], realm: '/alpha', result: 'FAILED', transactionId: `page-${n}/0` }
+});
+
+test('a pattern that spans two pages of one history search is still found', async () => {
+  const pages = { first: [failedLogin(1), failedLogin(2), failedLogin(3)], 'cookie-2': [failedLogin(4), failedLogin(5)] };
+  const tenants = {
+    openClient: async () => ({ query: async ({ cookie }) => ({ data: { result: pages[cookie || 'first'] } }), destroy() {} })
+  };
+  const search = { tenantId: 'tenant-1', source: 'am-authentication', beginTime: '2026-12-24T09:00:00Z', endTime: '2026-12-24T11:00:00Z' };
+
+  const second = await withApp(tenants, async (post) => {
+    await post('/logs/search', search);
+    return post('/logs/search', { ...search, cookie: 'cookie-2' });
+  });
+
+  assert.deepEqual(second.body.result[1].risks.map((risk) => risk.id), ['brute-force', 'failed-login']);
+});
+
+test('starting a search again starts its pattern counts again', async () => {
+  const tenants = {
+    openClient: async () => ({ query: async () => ({ data: { result: [failedLogin(1), failedLogin(2), failedLogin(3)] } }), destroy() {} })
+  };
+  const search = { tenantId: 'tenant-1', source: 'am-authentication' };
+
+  const again = await withApp(tenants, async (post) => {
+    await post('/logs/search', search);
+    return post('/logs/search', search);
+  });
+
+  assert.deepEqual(again.body.result.flatMap((row) => row.risks.map((risk) => risk.id)), ['failed-login', 'failed-login', 'failed-login']);
+});
+
+test('history search hides the noise categories that are switched on, but never a flagged row', async () => {
+  const ownRequest = {
+    timestamp: '2026-12-24T10:00:00Z', source: 'log-access', type: 'application/json',
+    payload: { eventName: 'LOG-ACCESS-OUTCOME', transactionId: 'own-11111111/0', http: { request: { method: 'GET', path: '/monitoring/logs', headers: { 'user-agent': ['aic-sentinel'] } } } }
+  };
+  const tenants = { openClient: async () => ({ query: async () => ({ data: { result: [ownRequest, failedLogin(1)] } }), destroy() {} }) };
+
+  const hidden = await call(tenants, 'POST', '/logs/search', { tenantId: 'tenant-1', source: 'am-everything', enabledNoiseCategories: ['own-log-requests'] });
+  const shown = await call(tenants, 'POST', '/logs/search', { tenantId: 'tenant-1', source: 'am-everything', enabledNoiseCategories: [] });
+
+  assert.deepEqual(hidden.body.result.map((row) => row.source), ['am-authentication']);
+  assert.equal(hidden.body.hiddenAsNoise, 1);
+  assert.equal(shown.body.result.length, 2);
+});
+
+test('a journey is fetched by its tracking ID and the client is released', async () => {
+  let destroyed = 0;
+  const node = {
+    timestamp: '2026-12-24T10:00:00Z', source: 'am-authentication', type: 'application/json',
+    payload: {
+      eventName: 'AM-NODE-LOGIN-COMPLETED', transactionId: 'jrny1234-request-1/0/0', trackingIds: ['session-12345'],
+      entries: [{ info: { treeName: 'Login', displayName: 'Page Node', nodeOutcome: 'outcome' } }]
+    }
+  };
+  const tenants = { openClient: async () => ({ query: async () => ({ data: { result: [node] } }), destroy() { destroyed++; } }) };
+
+  const result = await call(tenants, 'POST', '/logs/journey', { tenantId: 'tenant-1', trackingId: 'session-12345' });
+  const missing = await call(tenants, 'POST', '/logs/journey', { tenantId: 'tenant-1' });
+  const smuggled = await call(tenants, 'POST', '/logs/journey', { tenantId: 'tenant-1', trackingId: 'session-12345', apiKey: 'x' });
+
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.steps.map((step) => step.node), ['Page Node']);
+  assert.equal(result.body.requests[0].traceId, 'jrny1234-request-1');
+  assert.equal(destroyed, 1);
+  assert.deepEqual([missing.status, missing.body.error], [400, 'Missing trackingId']);
+  assert.equal(smuggled.status, 400);
 });

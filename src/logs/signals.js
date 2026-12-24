@@ -94,14 +94,43 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   const agentTokens = (catalog.aiAgents || []).map((entry) => ({ ...entry, token: entry.userAgent.toLowerCase() }));
   const automationTokens = (catalog.automation || []).map((entry) => ({ ...entry, token: entry.userAgent.toLowerCase() }));
 
+  const platform = catalog.platformServices || {};
+  const platformClientId = platform.clientIdPattern ? new RegExp(platform.clientIdPattern, 'i') : null;
+  const platformHosts = (platform.hosts || []).map((host) => String(host).toLowerCase());
   const addressByTrace = boundedMap();
+  // A request makes calls of its own, numbered under it (id/0/0 calls
+  // id/0/0/4/0). Actors are kept per call, so one applies to the calls made
+  // on its behalf and never to the request above it.
+  const actorByCall = boundedMap();
   const actorByTrace = boundedMap();
+  const platformCalls = boundedMap();
   const failedLogins = slidingWindow(limits.failedLoginWindowMs);
   const failedUsersByAddress = slidingWindow(limits.failedLoginWindowMs);
   const failedByAddress = slidingWindow(limits.failedLoginWindowMs);
+  const addressPatterns = boundedMap();
   let eventCounter = 0;
   const deniedByAddress = slidingWindow(limits.deniedRequestWindowMs);
   let lastTime = 0;
+
+  const depthOf = (transactionId) => String(transactionId || '').split('/').length;
+
+  /** Is this one of the platform's own service clients? */
+  function isPlatformService(name) {
+    return Boolean(name) && Boolean(platformClientId) && platformClientId.test(String(name));
+  }
+
+  // The platform's plumbing: a call made by one of its own service clients,
+  // or to its internal address.
+  function isPlatformEvent(payload) {
+    if (isPlatformService(principalOf(payload)) || isPlatformService(payload.request?.detail?.client_id)) return true;
+    const path = String(payload.http?.request?.path || '').toLowerCase();
+    return platformHosts.some((host) => path.startsWith(`https://${host}/`) || path.startsWith(`http://${host}/`) ||
+      path.startsWith(`https://${host}:`) || path.startsWith(`http://${host}:`));
+  }
+
+  function notePlatformCall(row, payload) {
+    if (row.transactionId && isPlatformEvent(payload)) platformCalls.set(row.transactionId, true);
+  }
 
   function identifyActor(payload) {
     const clientId = payload.request?.detail?.client_id;
@@ -132,23 +161,61 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   }
 
   function actorFor(row, payload) {
-    const identified = identifyActor(payload);
+    const call = row.transactionId;
+    let identified = identifyActor(payload);
+    // Generic HTTP libraries are what the platform's own services use too.
+    if (identified?.kind === 'automation' && call && platformCalls.get(call)) identified = null;
     if (identified) {
-      if (row.traceId) actorByTrace.set(row.traceId, identified);
+      if (call) {
+        actorByCall.set(call, identified);
+        const known = row.traceId ? actorByTrace.get(row.traceId) : null;
+        if (row.traceId && (!known || depthOf(call) < known.depth)) {
+          actorByTrace.set(row.traceId, { actor: identified, depth: depthOf(call) });
+        }
+      }
       return identified;
     }
-    const inherited = row.traceId ? actorByTrace.get(row.traceId) : null;
-    return inherited ? { ...inherited, inherited: true } : null;
+    if (!call) return null;
+
+    // The same call, then the calls it was made on behalf of.
+    for (let id = call; id && id !== row.traceId; id = id.slice(0, Math.max(id.lastIndexOf('/'), 0))) {
+      const known = actorByCall.get(id);
+      if (known) return { ...known, inherited: true };
+    }
+    // Other events of the request at the same level or above (id/0, id/3).
+    const known = row.traceId ? actorByTrace.get(row.traceId) : null;
+    return known && known.depth <= depthOf(call) ? { ...known.actor, inherited: true } : null;
+  }
+
+  // A login through the Application module is an OAuth client or agent
+  // authenticating as itself, not a person signing in.
+  function isClientLogin(payload) {
+    return Array.isArray(payload.entries) && payload.entries.some((entry) => entry?.moduleId === 'Application');
+  }
+
+  // Many people can share one address (an office, a VPN). Once a pattern has
+  // been raised for it, later failures belong to that pattern but are not
+  // each a new alarm: they stay low until the pattern has doubled in size or
+  // stopped for a whole window.
+  function addressSeverity(id, address, time, count) {
+    const key = `${id}|${address}`;
+    const known = addressPatterns.get(key);
+    const ongoing = known && Math.abs(time - known.time) <= limits.failedLoginWindowMs && count < known.raisedAt * 2;
+    addressPatterns.set(key, { time, raisedAt: ongoing ? known.raisedAt : count });
+    return ongoing ? 'low' : 'high';
   }
 
   function risksFor(row, payload, time, actor) {
     const risks = [];
-    const flag = (id, severity, reason) => risks.push({ id, severity, reason });
+    // `subject` is who or what the risk is about; rows that share a risk and
+    // a subject are one incident.
+    const flag = (id, severity, reason, subject = '') => risks.push({ id, severity, reason, subject: String(subject || '') });
 
     const eventName = payload.eventName || '';
     const who = principalOf(payload);
     const realm = payload.realm || '';
-    const address = payload.client?.ip || (row.traceId ? addressByTrace.get(row.traceId) : '') || '';
+    const address = payload.client?.ip || payload.entries?.[0]?.info?.ipAddress ||
+      (row.traceId ? addressByTrace.get(row.traceId) : '') || '';
     const method = String(payload.http?.request?.method || '').toUpperCase();
     const result = String(payload.result || '').toUpperCase();
     let privilegedAction = false;
@@ -157,20 +224,20 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     const distinct = (values) => new Set(values).size;
 
     if (LOGIN_OUTCOME_EVENTS.has(eventName) && result === 'FAILED') {
-      flag('failed-login', 'low', `Failed login${who ? ` for ${who}` : ''}${address ? ` from ${address}` : ''}`);
+      flag('failed-login', 'low', `Failed login${who ? ` for ${who}` : ''}${address ? ` from ${address}` : ''}`, who || address);
 
       const window = minutes(limits.failedLoginWindowMs);
       const forUser = who ? distinct(failedLogins.add(`${realm}|${who}`, time, attempt)) : 0;
       const fromAddress = address ? distinct(failedByAddress.add(address, time, attempt)) : 0;
       if (forUser >= limits.failedLoginsPerUser) {
-        flag('brute-force', 'high', `${forUser} failed logins for ${who} within ${window} min`);
+        flag('brute-force', 'high', `${forUser} failed logins for ${who} within ${window} min`, who);
       } else if (fromAddress >= limits.failedLoginsPerAddress) {
-        flag('brute-force', 'high', `${fromAddress} failed logins from ${address} within ${window} min`);
+        flag('brute-force', addressSeverity('brute-force', address, time, fromAddress), `${fromAddress} failed logins from ${address} within ${window} min`, address);
       }
       if (who && address) {
         const users = distinct(failedUsersByAddress.add(address, time, who));
         if (users >= limits.usersPerAddress) {
-          flag('password-spray', 'high', `Failed logins for ${users} different users from ${address} within ${window} min`);
+          flag('password-spray', addressSeverity('password-spray', address, time, users), `Failed logins for ${users} different users from ${address} within ${window} min`, address);
         }
       }
     }
@@ -178,11 +245,11 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     if (LOGIN_OUTCOME_EVENTS.has(eventName) && (result === 'SUCCESSFUL' || result === 'SUCCESS')) {
       const earlierFailures = who ? distinct(failedLogins.values(`${realm}|${who}`, time)) : 0;
       if (earlierFailures >= limits.failedLoginsPerUser) {
-        flag('login-after-failures', 'high', `Successful login for ${who} after ${earlierFailures} failed attempts`);
+        flag('login-after-failures', 'high', `Successful login for ${who} after ${earlierFailures} failed attempts`, who);
         failedLogins.clear(`${realm}|${who}`); // one flag per run of failures
       }
-      if (realm === '/') {
-        flag('admin-login', 'medium', `Login in the root realm, where tenant administrators sign in${who ? `: ${who}` : ''}`);
+      if (realm === '/' && !isClientLogin(payload) && !isPlatformService(who)) {
+        flag('admin-login', 'medium', `Login in the root realm, where tenant administrators sign in${who ? `: ${who}` : ''}`, who);
         privilegedAction = true;
       }
     }
@@ -191,18 +258,18 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
     if (isConfigEvent && !READ_OPERATIONS.has(String(payload.operation || '').toUpperCase())) {
       const actorName = principalOf({ userId: payload.runAs || payload.userId });
       flag('config-change', 'medium',
-        `Configuration ${String(payload.operation || 'change').toLowerCase()}${payload.objectId ? `: ${payload.objectId}` : ''}${actorName ? ` by ${actorName}` : ''}`);
+        `Configuration ${String(payload.operation || 'change').toLowerCase()}${payload.objectId ? `: ${payload.objectId}` : ''}${actorName ? ` by ${actorName}` : ''}`, actorName);
       privilegedAction = true;
     }
 
     if (ENVIRONMENT_EVENTS[eventName] && method && !READ_METHODS.has(method)) {
       flag('environment-change', 'high',
-        `${ENVIRONMENT_EVENTS[eventName]}: ${method} ${payload.http.request.path || ''}${who ? ` by ${who}` : ''}`.trim());
+        `${ENVIRONMENT_EVENTS[eventName]}: ${method} ${payload.http.request.path || ''}${who ? ` by ${who}` : ''}`.trim(), who);
       privilegedAction = true;
     }
 
     if (eventName === 'AM-SELFSERVICE-PASSWORDCHANGE-COMPLETED' || payload.passwordChanged === true) {
-      flag('credential-change', 'medium', `Password changed${payload.objectId ? ` for ${payload.objectId}` : who ? ` for ${who}` : ''}`);
+      flag('credential-change', 'medium', `Password changed${payload.objectId ? ` for ${payload.objectId}` : who ? ` for ${who}` : ''}`, payload.objectId || who);
     }
 
     const statusCode = Number(payload.response?.statusCode);
@@ -210,21 +277,34 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
       const denied = deniedByAddress.add(payload.client.ip, time, true).length;
       if (denied >= limits.deniedRequestsPerAddress) {
         flag('access-denied-burst', 'medium',
-          `${denied} denied requests (401/403) from ${payload.client.ip} within ${Math.round(limits.deniedRequestWindowMs / 1000)}s`);
+          `${denied} denied requests (401/403) from ${payload.client.ip} within ${Math.round(limits.deniedRequestWindowMs / 1000)}s`, payload.client.ip);
       }
     }
 
     if (privilegedAction && actor?.kind === 'ai-agent') {
-      flag('agent-privileged-action', 'high', `Privileged action performed by an AI agent (${actor.name})`);
+      flag('agent-privileged-action', 'high', `Privileged action performed by an AI agent (${actor.name})`, actor.name);
     }
 
     return risks.sort(bySeverity);
   }
 
   return {
+    isPlatformService,
+
+    /**
+     * Look over a batch before annotating it. Who made a call is often only
+     * logged on a later event of that call, so seeing the batch first lets
+     * the platform's own calls be recognised from their first event.
+     */
+    observe(rows) {
+      for (const row of rows) {
+        if (row && row.payload && typeof row.payload === 'object') notePlatformCall(row, row.payload);
+      }
+    },
+
     /**
      * Returns the row with two fields added:
-     *   risks: [{ id, severity: 'high'|'medium'|'low', reason }], most severe first
+     *   risks: [{ id, severity: 'high'|'medium'|'low', reason, subject }], most severe first
      *   actor: null | { kind: 'ai-agent'|'automation', name,
      *                   confidence: 'declared'|'identified'|'suspected', evidence, inherited? }
      * `inherited` marks an actor identified on another event of the same request.
@@ -236,6 +316,7 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
       lastTime = time;
 
       if (row.traceId && payload.client?.ip) addressByTrace.set(row.traceId, payload.client.ip);
+      notePlatformCall(row, payload);
 
       const actor = actorFor(row, payload);
       return { ...row, risks: risksFor(row, payload, time, actor), actor };

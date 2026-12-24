@@ -1,37 +1,361 @@
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* ── Type ─────────────────────────────────────────────────────────────── */
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 400; font-display: swap; src: url('/vendor/ibm-plex/ibm-plex-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 500; font-display: swap; src: url('/vendor/ibm-plex/ibm-plex-sans-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 600; font-display: swap; src: url('/vendor/ibm-plex/ibm-plex-sans-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/vendor/ibm-plex/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/vendor/ibm-plex/ibm-plex-mono-latin-500-normal.woff2') format('woff2'); }
+
+/* ── Theme tokens ─────────────────────────────────────────────────────────
+   Tailwind's slate scale and `ink` read these (tailwind.config.js), so one
+   set of classes serves both themes. In the light theme the scale runs the
+   other way: 900 is still the page, 200 is still body text.               */
+:root {
+  color-scheme: dark;
+  --s-950: 15 20 27;    /* wells: code, expanded rows */
+  --s-900: 20 26 34;    /* page */
+  --s-800: 28 36 48;    /* panels */
+  --s-700: 47 58 73;    /* controls, rules */
+  --s-600: 61 74 92;
+  --s-500: 124 137 155; /* quiet text */
+  --s-400: 152 164 181; /* muted text */
+  --s-300: 185 195 208;
+  --s-200: 220 226 234; /* body text */
+  --s-100: 232 236 241;
+  --s-50: 244 246 249;
+  --ink: 255 255 255;   /* strongest text */
+
+  --rule: #2f3a49;
+  --rule-soft: #232d3a;
+  --selected: #1f2a38;
+  --accent: #ff8a4f;    /* the request being traced */
+  --am: #e0a458;
+  --idm: #5cb8c4;
+  --env: #b9a6f5;
+  --ai: #b9a6f5;
+  --ai-bg: #2b2548;
+  --ai-fg: #cfc3ff;
+  --high-bg: #ff6b61;
+  --high-fg: #2a0b08;
+  --high-bd: #ff6b61;
+  --high-mark: #ff6b61;
+  --med-bg: #3a2e12;
+  --med-fg: #f2b84b;
+  --med-bd: #6b5520;
+  --med-mark: #f2b84b;
+  --low-bg: transparent;
+  --low-fg: #98a4b5;
+  --low-bd: #4a5667;
+  --low-mark: #6b7889;
+  --ok-bg: #17332b;
+  --ok-fg: #6fd1a8;
+  --error-text: #ff8f87;
+  --warn-text: #f2b84b;
+  --error-row: rgb(255 107 97 / 0.07);
+  --warn-row: rgb(242 184 75 / 0.05);
+  --json-key: #93c5fd;
+  --json-string: #86efac;
+  --json-number: #fbbf24;
+  --json-boolean: #f472b6;
 }
-::-webkit-scrollbar-track {
-  background: #1e293b;
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --s-950: 238 240 243;
+  --s-900: 245 246 248;
+  --s-800: 255 255 255;
+  --s-700: 227 231 236;
+  --s-600: 205 211 219;
+  --s-500: 107 118 132;
+  --s-400: 86 97 111;
+  --s-300: 58 69 82;
+  --s-200: 35 45 57;
+  --s-100: 24 33 44;
+  --s-50: 16 23 32;
+  --ink: 16 23 32;
+
+  --rule: #d5dae1;
+  --rule-soft: #e8ebef;
+  --selected: #fff3ec;
+  --accent: #b8400b;
+  --am: #8a5200;
+  --idm: #0a6570;
+  --env: #5a3ec8;
+  --ai: #5a3ec8;
+  --ai-bg: #ece8fb;
+  --ai-fg: #4a31b0;
+  --high-bg: #fbe4e1;
+  --high-fg: #a3231a;
+  --high-bd: #e9a9a3;
+  --high-mark: #c8372c;
+  --med-bg: #fbf0d2;
+  --med-fg: #6e4a00;
+  --med-bd: #e3c879;
+  --med-mark: #b07a00;
+  --low-bg: #ffffff;
+  --low-fg: #56616f;
+  --low-bd: #c3cad3;
+  --low-mark: #8a95a3;
+  --ok-bg: #e2f3ec;
+  --ok-fg: #0f6b4b;
+  --error-text: #a3231a;
+  --warn-text: #6e4a00;
+  --error-row: rgb(200 55 44 / 0.06);
+  --warn-row: rgb(176 122 0 / 0.07);
+  --json-key: #1d4ed8;
+  --json-string: #0f6b4b;
+  --json-number: #8a5200;
+  --json-boolean: #a21caf;
 }
-::-webkit-scrollbar-thumb {
-  background: #475569;
+
+body { font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ── Scrollbars ───────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgb(var(--s-600)); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--s-500)); }
+
+/* ── JSON ─────────────────────────────────────────────────────────────── */
+.json-key { color: var(--json-key); }
+.json-string { color: var(--json-string); }
+.json-number { color: var(--json-number); }
+.json-boolean { color: var(--json-boolean); }
+.json-null { color: rgb(var(--s-400)); }
+
+/* Everything in a payload is readable: wrapped by default, or one line per
+   line with a sideways scroll. Nothing is ever cut off. */
+.payload {
+  margin: 0;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgb(var(--s-200));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.payload.is-unwrapped { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.payload.is-capped { max-height: 24rem; overflow-y: auto; }
+
+/* ── Notices ──────────────────────────────────────────────────────────── */
+.notice-error { background: var(--high-bg); color: var(--high-fg); border: 1px solid var(--high-bd); }
+.notice-warn { background: var(--med-bg); color: var(--med-fg); border: 1px solid var(--med-bd); }
+.text-error { color: var(--error-text); }
+.text-warn { color: var(--warn-text); }
+.text-ok { color: var(--ok-fg); }
+.text-ai { color: var(--ai); }
+.text-accent { color: var(--accent); }
+
+/* ── Marks: the only filled colour in the list ───────────────────────── */
+.mark {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.mark-high { background: var(--high-bg); color: var(--high-fg); border-color: var(--high-bd); }
+.mark-medium { background: var(--med-bg); color: var(--med-fg); border-color: var(--med-bd); }
+.mark-low { background: var(--low-bg); color: var(--low-fg); border-color: var(--low-bd); }
+.mark-ai { background: var(--ai-bg); color: var(--ai-fg); }
+.mark-auto { background: transparent; color: rgb(var(--s-400)); border-color: var(--low-bd); }
+.mark-ok { background: var(--ok-bg); color: var(--ok-fg); }
+.mark-plain { background: rgb(var(--s-700)); color: rgb(var(--s-300)); }
+
+.source-am { --source: var(--am); }
+.source-idm { --source: var(--idm); }
+.source-env { --source: var(--env); }
+.source-name { color: var(--source, rgb(var(--s-400))); font-family: 'IBM Plex Sans', system-ui, sans-serif; font-weight: 500; }
+
+/* ── Controls ─────────────────────────────────────────────────────────── */
+.control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgb(var(--s-200));
+  background: rgb(var(--s-900));
+  box-shadow: inset 0 0 0 1px var(--rule);
+  cursor: pointer;
+}
+.control:hover { background: rgb(var(--s-700)); }
+.control.is-on { box-shadow: inset 0 0 0 1px var(--accent); color: rgb(var(--ink)); }
+.control::placeholder { color: rgb(var(--s-500)); font-weight: 400; }
+input.control { cursor: text; }
+input.control.has-icon { padding-left: 30px; }
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgb(var(--s-300));
+}
+.icon-button:hover, .icon-button.is-on { background: rgb(var(--s-700)); color: rgb(var(--ink)); }
+.link-button { font-size: 12px; color: rgb(var(--s-400)); text-decoration: underline; text-underline-offset: 2px; }
+.link-button:hover { color: rgb(var(--ink)); }
+
+/* ── Log list ─────────────────────────────────────────────────────────────
+   One grid for the header and every row, so columns line up. A long line is
+   cut with an ellipsis, or wraps in full when "Wrap lines" is on; either
+   way the whole entry is one click away in the row's details.            */
+.log-grid {
+  display: grid;
+  grid-template-columns: 6.25rem 6.5rem 3.5rem 13rem minmax(0, 1fr) 8.5rem;
+  column-gap: 12px;
+  align-items: start;
+}
+.log-list.is-compact .log-grid { grid-template-columns: 6.25rem 5.5rem minmax(0, 1fr) 7.5rem; }
+.log-list.is-compact .col-level,
+.log-list.is-compact .col-logger,
+.log-list.is-tight .col-level,
+.log-list.is-tight .col-logger { display: none; }
+.log-list.is-tight .log-grid { grid-template-columns: 6.25rem minmax(0, 1fr) 1.75rem; }
+.log-list.is-tight .col-source,
+.log-list.is-tight .txn-id { display: none; }
+
+.log-head {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 7px 12px 7px 15px;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgb(var(--s-400));
+  background: rgb(var(--s-800));
+  border-bottom: 1px solid var(--rule);
+}
+.log-row {
+  padding: 4px 12px 4px 15px;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgb(var(--s-200));
+  border-bottom: 1px solid var(--rule-soft);
+  box-shadow: inset 3px 0 0 var(--source, transparent);
+  cursor: pointer;
+}
+.log-row:hover { background: rgb(var(--s-800)); }
+.log-row.is-warn { background: var(--warn-row); }
+.log-row.is-error { background: var(--error-row); }
+.log-row.is-selected { background: var(--selected); }
+.log-row:focus-visible { outline-offset: -2px; }
+.log-row .quiet { color: rgb(var(--s-400)); }
+.level-ERROR { color: var(--error-text); font-weight: 500; }
+.level-WARN, .level-WARNING { color: var(--warn-text); }
+
+.log-message { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 8px; row-gap: 2px; min-width: 0; }
+.log-text { flex: 1 1 12rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-list.is-wrapped .log-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+}
+.log-marks { display: flex; flex-wrap: wrap; gap: 4px; }
+.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.txn-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  font: inherit;
+  color: rgb(var(--s-400));
   border-radius: 3px;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #64748b;
+.txn-button:hover { color: var(--accent); }
+.txn-button.is-traced { color: var(--accent); font-weight: 500; }
+.row-action { color: rgb(var(--s-500)); border-radius: 3px; opacity: 0; }
+.log-row:hover .row-action, .row-action:focus-visible { opacity: 1; }
+.row-action:hover { color: var(--error-text); }
+
+/* Details of one entry, shown under its row and in the full view. */
+.detail { background: rgb(var(--s-950)); border-bottom: 1px solid var(--rule); padding: 12px 15px; }
+.detail-message {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgb(var(--ink));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 10px 20px; margin: 0; }
+.fields dt { font-size: 12px; color: rgb(var(--s-400)); }
+.fields dd { margin: 0; font-size: 13px; color: rgb(var(--ink)); overflow-wrap: anywhere; user-select: text; }
+.fields dd.is-code { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 
-/* JSON syntax highlighting */
-.json-key { color: #93c5fd; }
-.json-string { color: #86efac; }
-.json-number { color: #fbbf24; }
-.json-boolean { color: #f472b6; }
-.json-null { color: #94a3b8; }
+/* ── Risk rail: where the rows worth a look sit in the loaded log ─────── */
+.rail { position: relative; flex: none; width: 16px; background: rgb(var(--s-800)); border-left: 1px solid var(--rule); }
+.rail-mark { position: absolute; left: 2px; right: 2px; height: 5px; padding: 0; border: 0; border-radius: 1px; cursor: pointer; }
+.rail-mark:hover { left: 0; right: 0; }
+.rail-high { background: var(--high-mark); }
+.rail-medium { background: var(--med-mark); }
+.rail-low { background: var(--low-mark); }
+.rail-ai { background: var(--ai); }
 
-/* Smooth transitions for log entries */
-[x-transition] {
-  transition-property: opacity, transform;
+/* ── Panels ───────────────────────────────────────────────────────────── */
+.splitter {
+  flex: none;
+  width: 9px;
+  margin: 0 -4px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  background: linear-gradient(to right, transparent 4px, var(--rule) 4px, var(--rule) 5px, transparent 5px);
 }
+.splitter:hover, .splitter.is-dragging, .splitter:focus-visible {
+  outline: none;
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 6px, transparent 6px);
+}
+body.is-resizing { cursor: col-resize; user-select: none; }
 
-/* Range input styling */
+.trace-row { padding: 7px 14px 8px 15px; border-bottom: 1px solid var(--rule-soft); box-shadow: inset 3px 0 0 var(--source, transparent); cursor: pointer; }
+.trace-row:hover { background: rgb(var(--s-900)); }
+.trace-row.is-warn { background: var(--warn-row); }
+.trace-row.is-error { background: var(--error-row); }
+.trace-text {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgb(var(--s-200));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.time-track { position: relative; height: 5px; margin-top: 6px; border-radius: 2px; background: rgb(var(--s-700)); }
+.time-bar { position: absolute; top: 0; height: 5px; min-width: 3px; border-radius: 2px; background: rgb(var(--s-400)); }
+.time-bar.is-slowest { background: var(--med-mark); }
+
+/* ── Form controls ────────────────────────────────────────────────────── */
 input[type="range"] {
   height: 4px;
   -webkit-appearance: none;
   appearance: none;
-  background: #334155;
+  background: rgb(var(--s-600));
   border-radius: 2px;
   outline: none;
 }
@@ -45,22 +369,19 @@ input[type="range"]::-webkit-slider-thumb {
   cursor: pointer;
 }
 
-/* Checkbox styling override */
 input[type="checkbox"] {
   -webkit-appearance: none;
   appearance: none;
+  flex: none;
   width: 14px;
   height: 14px;
-  border: 1px solid #64748b;
+  border: 1px solid rgb(var(--s-500));
   border-radius: 3px;
-  background: #1e293b;
+  background: rgb(var(--s-800));
   cursor: pointer;
   position: relative;
 }
-input[type="checkbox"]:checked {
-  background: #f26522;
-  border-color: #f26522;
-}
+input[type="checkbox"]:checked { background: #c8501a; border-color: #c8501a; }
 input[type="checkbox"]:checked::after {
   content: '';
   position: absolute;
@@ -73,26 +394,33 @@ input[type="checkbox"]:checked::after {
   transform: rotate(45deg);
 }
 
-/* Date/time input dark mode - ensure time portion is visible */
-input[type="datetime-local"] {
-  color-scheme: dark;
-  min-width: 0;
-}
-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-  filter: invert(0.7);
-  cursor: pointer;
-}
-input[type="datetime-local"]::-webkit-datetime-edit {
-  color: white;
-}
-input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper {
-  color: white;
+input[type="datetime-local"] { min-width: 0; }
+:root:not([data-theme='light']) input[type="datetime-local"]::-webkit-calendar-picker-indicator { filter: invert(0.7); cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* Prevent text selection on log rows for cleaner click experience */
-.font-mono div[class*="cursor-pointer"] {
-  user-select: none;
-}
-.font-mono pre {
-  user-select: text;
-}
+/* ── Incidents: flagged entries that belong together ─────────────────── */
+.incidents { display: flex; align-items: flex-start; gap: 12px; padding: 6px 14px; border-bottom: 1px solid var(--rule); background: rgb(var(--s-800)); font-size: 12px; }
+.incidents-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 0; color: rgb(var(--s-300)); font-weight: 500; }
+.incidents-toggle:hover { color: rgb(var(--ink)); }
+.incident-list { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; max-height: 92px; overflow-y: auto; }
+.incident { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 3px 9px 3px 4px; border: 1px solid var(--rule); border-radius: 6px; background: rgb(var(--s-900)); color: rgb(var(--s-200)); text-align: left; }
+.incident:hover { border-color: rgb(var(--s-500)); }
+.incident.is-on { border-color: var(--accent); background: var(--selected); }
+.incident-subject { font-family: 'IBM Plex Mono', ui-monospace, monospace; color: rgb(var(--ink)); overflow-wrap: anywhere; min-width: 0; }
+.incident-meta { color: rgb(var(--s-400)); white-space: nowrap; }
+
+/* ── Journey steps and the requests of a journey ─────────────────────── */
+.steps { list-style: none; margin: 0; padding: 0; }
+.step { padding: 4px 0; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+.step:first-child { border-top: 0; }
+.step.is-final { font-weight: 500; }
+.step-body { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: baseline; gap: 8px; }
+.step-number { color: rgb(var(--s-500)); text-align: right; }
+.step-name { color: rgb(var(--ink)); overflow-wrap: anywhere; }
+.step-type { margin-left: 6px; color: rgb(var(--s-400)); font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; }
+.step-pause { padding: 5px 0 5px 2.25rem; border-top: 1px dashed var(--rule); font-size: 11px; color: rgb(var(--s-400)); }
+.request-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 14px; background: rgb(var(--s-900)); border-bottom: 1px solid var(--rule); font-size: 11px; font-weight: 500; color: rgb(var(--s-300)); }
+.request-heading .font-mono { font-weight: 400; }
