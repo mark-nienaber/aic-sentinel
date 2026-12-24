@@ -70,3 +70,9 @@ test('a password spray and brute force from one address are one incident that ke
   assert.deepEqual(incidents.map((incident) => [incident.riskId, incident.severity, incident.count, incident.reason]),
     [['password-spray', 'high', 2, 'Failed logins for 6 different users']]);
 });
+
+test('routine service account logins never become an incident', () => {
+  const risk = { id: 'service-login', severity: 'low', reason: 'Service account signed in', subject: 'svc' };
+  const rows = [1, 2, 3, 4].map((id) => ({ id, timestamp: `2026-12-24T10:00:0${id}Z`, risks: [risk] }));
+  assert.deepEqual(buildIncidents(rows), []);
+});

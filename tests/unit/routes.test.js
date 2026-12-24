@@ -358,3 +358,29 @@ test('recons and CIBA requests are fetched by ID, recons are listed without one,
   assert.equal((await ask('/logs/ciba', {})).body.error, 'Missing trackingId');
   assert.equal((await ask('/logs/recons', { apiSecret: 'x' })).status, 400);
 });
+
+test('a recon is compared by ID and a user is followed by name, and clients are released', async () => {
+  let destroyed = 0;
+  const signIn = { timestamp: '2026-12-24T10:00:00Z', source: 'am-authentication', type: 'application/json', payload: { _id: 'e1', eventName: 'AM-TREE-LOGIN-COMPLETED', principal: ['jane.smith'], result: 'SUCCESSFUL', transactionId: 'txn-12345/0' } };
+  const start = { timestamp: '2026-12-24T10:00:00Z', source: 'idm-recon', type: 'application/json', payload: { eventName: 'recon', entryType: 'start', reconId: 'recon-12345', mapping: 'csv_user', transactionId: 'txn-23456/0' } };
+  const tenants = { openClient: async () => ({
+    query: async ({ source }) => ({ data: { result: String(source).includes('recon') ? [start] : [signIn] } }),
+    destroy() { destroyed++; }
+  }) };
+  const window = { beginTime: '2026-12-24T00:00:00Z', endTime: '2026-12-24T12:00:00Z' };
+  const ask = (path, body) => call(tenants, 'POST', path, { tenantId: 'tenant-1', ...window, ...body });
+
+  const compared = await ask('/logs/recon/compare', { reconId: 'recon-12345' });
+  const user = await ask('/logs/user', { user: ' jane.smith ' });
+
+  assert.equal(compared.status, 200);
+  assert.equal(compared.body.previous, null);
+  assert.equal(user.status, 200);
+  assert.deepEqual(user.body.usernames, ['jane.smith']);
+  assert.equal(user.body.totals.signIns, 1);
+  assert.equal(destroyed, 2);
+  assert.equal((await ask('/logs/recon/compare', {})).body.error, 'Missing reconId');
+  assert.equal((await ask('/logs/user', { user: ' ' })).body.error, 'Missing user');
+  assert.equal((await ask('/logs/user', { user: 'jane" or true' })).status, 400);
+  assert.equal((await ask('/logs/user', { user: 'jane.smith', apiKey: 'x' })).status, 400);
+});

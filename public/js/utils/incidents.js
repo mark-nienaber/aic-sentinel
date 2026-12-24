@@ -7,6 +7,8 @@ const INCIDENT_SEVERITY = { high: 0, medium: 1, low: 2 };
 // Failed logins, the brute force or password spray they add up to, and a
 // login that follows them are one story about one user or address.
 const LOGIN_STORY = new Set(['failed-login', 'brute-force', 'password-spray', 'login-after-failures']);
+// Routine on its own: marked on the row, never an incident.
+const NEVER_AN_INCIDENT = new Set(['service-login']);
 const QUIET_GAP_MS = 10 * 60 * 1000;   // a longer silence starts a new incident
 const MIN_LOW_RISK_ROWS = 3;           // a single low risk is not an incident
 
@@ -25,7 +27,7 @@ function buildIncidents(rows, { quietGapMs = QUIET_GAP_MS } = {}) {
   const incidents = [];
   for (const { row, time } of flagged) {
     const joined = new Set();
-    for (const risk of row.risks) {
+    for (const risk of row.risks.filter(({ id }) => !NEVER_AN_INCIDENT.has(id))) {
       const story = `${LOGIN_STORY.has(risk.id) ? 'login' : risk.id}|${risk.subject || ''}`;
       let incident = open.get(story);
       if (!incident || time - incident.lastTime > quietGapMs) {

@@ -1,5 +1,6 @@
 {
   "comment": "Journey nodes that check a credential or proof the person holds. A journey that succeeds without any of them let someone in on a claim alone. Matched against nodeType. Scripted and marketplace nodes cannot be judged from the log, which the flag says.",
+  "serviceAccountJourney": "FRServiceAccountInternal",
   "verifyingNodePattern": "^(DataStoreDecision|AgentDataStoreDecision|IdentityStoreDecision|LdapDecision|PlatformLdap|WebAuthnAuthentication|OathTokenVerifier|PushResultVerifier|OneTimePasswordCollectorDecision|RecoveryCodeCollectorDecision|KbaDecision|Certificate(Validation|UserExtractor)|Kerberos|Saml2|Social|OidcIdTokenValidator|OAuth|OIDC|DeviceBinding|DeviceSigningVerifier|EmailSuspend|PersistentCookieDecision|SecurId|Radius|PingOne|Duo|Jwt|WindowsHello|Passwordless)",
   "failedOutcomePattern": "^(false|fail(ed|ure)?|error|cancel(led|ed)?|expired|locked|waiting|pending|reject(ed)?|denied|time_?out|invalid|no_?.*|not_?.*|unsupported|retry|exit|clienterror)$",
   "registrationNodePattern": "^CreateObject",

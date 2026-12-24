@@ -37,6 +37,11 @@ const ENVIRONMENT_EVENTS = {
 };
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+const { isUserId } = require('./identities');
+const SERVICE_ACCOUNT_ROLE = 'internal/role/openidm-svcacct';
+const PRIVATE_ADDRESS = /^(?:10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|::1$|f[cd])/i;
+const MAX_USUAL_ADDRESSES = 3;
+
 const verifyingNode = new RegExp(authentication.verifyingNodePattern, 'i');
 const failedOutcome = new RegExp(authentication.failedOutcomePattern, 'i');
 const registrationNode = new RegExp(authentication.registrationNodePattern, 'i');
@@ -116,6 +121,7 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   const failedByAddress = slidingWindow(limits.failedLoginWindowMs);
   const addressPatterns = boundedMap();
   const journeys = boundedMap();
+  const serviceAccounts = boundedMap(); // ID to the public addresses it was used from
   let eventCounter = 0;
   const deniedByAddress = slidingWindow(limits.deniedRequestWindowMs);
   let lastTime = 0;
@@ -199,6 +205,29 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
   // authenticating as itself, not a person signing in.
   function isClientLogin(payload) {
     return Array.isArray(payload.entries) && payload.entries.some((entry) => entry?.moduleId === 'Application');
+  }
+
+  // A service account signs in through a journey of the platform's own, in the
+  // root realm where no one else can add one, and is named by its ID alone.
+  function isServiceAccountLogin(payload) {
+    const who = principalOf(payload);
+    return payload.entries?.[0]?.info?.treeName === authentication.serviceAccountJourney && isUserId(who) &&
+      String(payload.userId || '').startsWith(`id=${who},`);
+  }
+
+  // The address of a service account's request, when it is not the first one
+  // it was used from. An account used from many places has no usual one.
+  function unusualServiceAddress(payload) {
+    const who = principalOf(payload);
+    const address = payload.client?.ip || payload.entries?.[0]?.info?.ipAddress;
+    if (!isUserId(who)) return '';
+    const known = serviceAccounts.get(who);
+    if (!known && !(Array.isArray(payload.roles) && payload.roles.includes(SERVICE_ACCOUNT_ROLE))) return '';
+    const addresses = known || new Set();
+    if (!known) serviceAccounts.set(who, addresses);
+    if (!address || PRIVATE_ADDRESS.test(address) || addresses.has(address)) return '';
+    addresses.add(address);
+    return addresses.size > 1 && addresses.size <= MAX_USUAL_ADDRESSES ? address : '';
   }
 
   // Many people can share one address (an office, a VPN). Once a pattern has
@@ -289,10 +318,18 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
           `Journey ${tree} succeeded${who ? ` for ${who}` : ''} without a step known to check a credential${journey.waited ? '; it waited for an approval elsewhere' : '. A script or custom node may have checked one itself'}`, tree);
       }
       if (realm === '/' && !isClientLogin(payload)) {
-        flag('admin-login', 'medium', `Login in the root realm, where tenant administrators sign in${who ? `: ${who}` : ''}`, who);
+        if (isServiceAccountLogin(payload)) {
+          if (!serviceAccounts.get(who)) serviceAccounts.set(who, new Set());
+          flag('service-login', 'low', `Service account ${who} signed in`, who);
+        } else {
+          flag('admin-login', 'medium', `Login in the root realm, where tenant administrators sign in${who ? `: ${who}` : ''}`, who);
+        }
         privilegedAction = true;
       }
     }
+
+    const unusual = unusualServiceAddress(payload);
+    if (unusual) flag('service-account-address', 'medium', `Service account ${who} was used from ${unusual}, after another address`, who);
 
     const isConfigEvent = eventName === 'AM-CONFIG-CHANGE' || eventName === 'CONFIG' || payload.topic === 'config';
     if (isConfigEvent && !READ_OPERATIONS.has(String(payload.operation || '').toUpperCase())) {
@@ -308,7 +345,8 @@ function createSignalDetector({ agentClientIds = [], catalog = shippedCatalog, t
       privilegedAction = true;
     }
 
-    if (eventName === 'AM-SELFSERVICE-PASSWORDCHANGE-COMPLETED' || payload.passwordChanged === true) {
+    if (eventName === 'AM-SELFSERVICE-PASSWORDCHANGE-COMPLETED' ||
+      (payload.passwordChanged === true && !/^(CREATE|DELETE)$/i.test(payload.operation || ''))) {
       flag('credential-change', 'medium', `Password changed${payload.objectId ? ` for ${payload.objectId}` : who ? ` for ${who}` : ''}`, payload.objectId || who);
     }
 

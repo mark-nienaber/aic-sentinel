@@ -7,6 +7,8 @@
  * token; the audit log does not.
  */
 const { normalizeLogEntry, traceIdOf, principalOf } = require('./logEntries');
+const { nameIdentities } = require('./identities');
+const { quoted } = require('../api/logClient');
 const { situations: SITUATIONS, actions: ACTIONS } = require('../data/reconciliation.json');
 
 const CHANGING_ACTIONS = new Set(['CREATE', 'UPDATE', 'DELETE', 'LINK', 'UNLINK']);
@@ -15,6 +17,9 @@ const NEEDS_ATTENTION = new Set(['AMBIGUOUS', 'SOURCE_MISSING', 'MISSING', 'FOUN
 const MAX_REASON_LENGTH = 600;
 const MAX_EVIDENCE = 5;
 const MAX_PAGES = 5; // 1000 entries a page
+const DAY_MS = 24 * 60 * 60 * 1000; // the most one search may cover
+const SEARCH_MS = DAY_MS - 1000; // the tenant refuses more than a day at a time
+const MAX_DAYS_BACK = 7;
 
 const timeOf = (row) => Date.parse(row.timestamp) || 0;
 const failed = (status) => Boolean(status) && status !== 'SUCCESS';
@@ -104,6 +109,7 @@ function describeRun(reconId, rows) {
     reconId,
     mapping: any?.payload.mapping || '',
     startedBy: any ? principalOf(any.payload) : '',
+    transactionId: any?.payload.transactionId || '',
     startedAt,
     endedAt: detail.ended || summary?.timestamp || null,
     durationMs: Number.isFinite(detail.duration) ? detail.duration : null,
@@ -246,20 +252,26 @@ async function fetchAll(client, query, maxPages) {
   return { entries, truncated: Boolean(cookie) };
 }
 
+/** A recon's own entries. One too large to list whole still has its totals and everything that went wrong. */
+async function fetchEntries(client, reconId, window, maxPages) {
+  const own = await fetchAll(client, { source: 'idm-recon', reconId, ...window }, maxPages);
+  if (own.truncated) {
+    const unresolved = [...NEEDS_ATTENTION].map((situation) => ` or /payload/situation eq "${situation}"`).join('');
+    const rest = await fetchAll(client, {
+      source: 'idm-recon', reconId, queryFilter: `/payload/status eq "FAILURE" or /payload/entryType eq "summary"${unresolved}`, ...window
+    }, 2);
+    own.entries.push(...rest.entries);
+  }
+  return own;
+}
+
 /**
  * Fetch one recon and everything around it: its own entries, what its
  * requests logged elsewhere in IDM, and errors IDM wrote while it ran.
  * A recon too large to list whole still has its totals and all its failures.
  */
 async function traceRecon(client, { reconId, beginTime, endTime, maxPages = MAX_PAGES } = {}) {
-  const window = { beginTime, endTime };
-  const own = await fetchAll(client, { source: 'idm-recon', reconId, ...window }, maxPages);
-  if (own.truncated) {
-    const rest = await fetchAll(client, {
-      source: 'idm-recon', reconId, queryFilter: '/payload/status eq "FAILURE" or /payload/entryType eq "summary"', ...window
-    }, 2);
-    own.entries.push(...rest.entries);
-  }
+  const own = await fetchEntries(client, reconId, { beginTime, endTime }, maxPages);
   if (own.entries.length === 0) return { ...buildRecon(reconId, []), truncated: false };
 
   const transactionIds = [...new Set(own.entries.map((raw) => traceIdOf(raw?.payload?.transactionId)).filter(Boolean))].slice(0, 5);
@@ -277,7 +289,11 @@ async function traceRecon(client, { reconId, beginTime, endTime, maxPages = MAX_
     optional(fetchAll(client, { source: 'idm-core', queryFilter: '/payload sw "SEVERE" or /payload sw "WARNING"', ...around }, 1))
   ]);
 
-  return { ...buildRecon(reconId, own.entries, { relatedEntries: related.entries, serverErrors: errors.entries }), truncated: own.truncated };
+  const recon = buildRecon(reconId, own.entries, { relatedEntries: related.entries, serverErrors: errors.entries });
+  const names = await nameIdentities(client, [{ id: recon.run.startedBy, transactionId: recon.run.transactionId }], {
+    known: related.entries, beginTime, endTime
+  });
+  return { ...recon, names, truncated: own.truncated };
 }
 
 /** Every recon that started or finished in the window, latest first. */
@@ -295,7 +311,116 @@ async function listRecons(client, { beginTime, endTime } = {}) {
   }
   const runs = [...byRecon].map(([id, rows]) => describeRun(id, rows))
     .sort((a, b) => Date.parse(b.startedAt || b.endedAt) - Date.parse(a.startedAt || a.endedAt));
-  return { runs, truncated };
+  const names = await nameIdentities(client, runs.map((run) => ({ id: run.startedBy, transactionId: run.transactionId })), { beginTime, endTime });
+  return { runs, names, truncated };
 }
 
-module.exports = { buildRecon, traceRecon, listRecons };
+/** What is wrong with one object of a recon, or null: a failure or something left unresolved. */
+function issueOf(object) {
+  if (object?.failed) {
+    const reason = object.reason || 'IDM logged no reason';
+    return { reason, key: `failed|${reasonKey(reason)}` };
+  }
+  if (object?.attention) return { reason: `${object.situation}, ${object.action}`, key: `attention|${object.situation}` };
+  return null;
+}
+
+/** Objects by the record they are about; where a run logged one twice, the worse entry counts. */
+function byRecord(objects, idOf = (object) => object.sourceId || object.targetId || issueOf(object)?.key) {
+  const records = new Map();
+  for (const object of objects) {
+    const key = idOf(object);
+    if (key && (!records.has(key) || (issueOf(object) && !issueOf(records.get(key))))) records.set(key, object);
+  }
+  return records;
+}
+
+/**
+ * Finds the same record in a run. One run may know a record only by its
+ * target, for example when its source was missing, and the other by both.
+ */
+function recordFinder(records, objects) {
+  const byTarget = byRecord(objects, (object) => object.targetId);
+  return (id, object) => {
+    if (records.has(id)) return records.get(id);
+    const other = byTarget.get(object.targetId);
+    return other && !(other.sourceId && object.sourceId) ? other : undefined;
+  };
+}
+
+/**
+ * What changed between two runs of a mapping, both as buildRecon returns them.
+ *
+ * Returns { current, previous, started, changed, remaining, fixed, unseen }:
+ * problems that are new, that now have another reason, that are still there,
+ * that are gone, and that cannot be judged because this run did not compare
+ * the record. Each entry is { id, name, reason, before }.
+ */
+function compareRecons(current, previous) {
+  const now = byRecord(current.objects);
+  const then = byRecord(previous.objects);
+  const result = { current: current.run, previous: previous.run, started: [], changed: [], remaining: [], fixed: [], unseen: [] };
+  const inPrevious = recordFinder(then, previous.objects);
+  const inCurrent = recordFinder(now, current.objects);
+  const entry = (id, object, reason, before) => ({ id, name: object.name || object.sourceId || object.targetId || 'a record without an ID', reason, before });
+
+  for (const [id, object] of now) {
+    const issue = issueOf(object);
+    const earlier = inPrevious(id, object);
+    const before = issueOf(earlier);
+    if (issue && !before) result.started.push(entry(id, object, issue.reason, earlier ? 'no problem' : 'not in that run'));
+    else if (issue && issue.key !== before.key) result.changed.push(entry(id, object, issue.reason, before.reason));
+    else if (issue) result.remaining.push(entry(id, object, issue.reason, before.reason));
+    else if (before) result.fixed.push(entry(id, object, '', before.reason));
+  }
+  for (const [id, object] of then) {
+    const before = issueOf(object);
+    if (before && !inCurrent(id, object)) result.unseen.push(entry(id, object, '', before.reason));
+  }
+  return result;
+}
+
+/** The last run of a mapping before a moment: a complete one if there is one within a week. */
+async function findPreviousRun(client, { mapping, reconId, before }) {
+  const queryFilter = `/payload/entryType eq "summary" and /payload/mapping eq ${quoted(mapping, 'Mapping')}`;
+  let incomplete = null;
+  for (let day = 0; day < MAX_DAYS_BACK; day++) {
+    const end = before - day * SEARCH_MS;
+    const { entries } = await fetchAll(client, {
+      source: 'idm-recon', queryFilter, beginTime: new Date(end - SEARCH_MS).toISOString(), endTime: new Date(end).toISOString()
+    }, 1);
+    const runs = entries.map(normalizeLogEntry)
+      .filter((row) => row && row.payload.mapping === mapping && row.payload.reconId && row.payload.reconId !== reconId)
+      .map((row) => describeRun(row.payload.reconId, [row]))
+      .sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt));
+    const complete = runs.find((run) => run.state === 'SUCCESS');
+    if (complete) return complete;
+    incomplete = incomplete || runs[0] || null;
+  }
+  return incomplete;
+}
+
+/**
+ * Compare a recon with the run of the same mapping before it. Resolves to
+ * compareRecons' result plus `truncated`, or { previous: null } when there is
+ * no earlier run within a week.
+ */
+async function compareWithPrevious(client, { reconId, beginTime, endTime } = {}) {
+  const own = await fetchEntries(client, reconId, { beginTime, endTime }, MAX_PAGES);
+  const current = buildRecon(reconId, own.entries);
+  const startedAt = Date.parse(current.run.startedAt);
+  if (!current.run.mapping || !Number.isFinite(startedAt)) return { current: current.run, previous: null, truncated: false };
+
+  const found = await findPreviousRun(client, { mapping: current.run.mapping, reconId, before: startedAt });
+  if (!found) return { current: current.run, previous: null, truncated: false };
+
+  const ended = Date.parse(found.endedAt);
+  const started = Date.parse(found.startedAt) || ended - DAY_MS;
+  const earlier = await fetchEntries(client, found.reconId, {
+    beginTime: new Date(Math.max(started - 60_000, ended - DAY_MS + 120_000)).toISOString(),
+    endTime: new Date(Math.min(ended + 60_000, Date.now())).toISOString()
+  }, MAX_PAGES);
+  return { ...compareRecons(current, buildRecon(found.reconId, earlier.entries)), truncated: own.truncated || earlier.truncated };
+}
+
+module.exports = { reasonOf, buildRecon, traceRecon, listRecons, compareRecons, compareWithPrevious };

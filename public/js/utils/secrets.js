@@ -33,14 +33,16 @@ const SECRET_NAMES = {
   key: '(?:client[_-]?)?secret|(?:x-)?api[_-]?(?:key|secret)|private[_-]?key|shared[_-]?secret',
   ssn: 'ssn|social[_-]?security(?:[_-]?number)?'
 };
-const SECRET_FIELDS = Object.entries(SECRET_NAMES).map(([kind, names]) => ({ kind, name: new RegExp(`^(?:${names})$`, 'i') }));
+const SECRET_FIELDS = Object.entries(SECRET_NAMES).map(([kind, names]) => ({ kind, name: new RegExp(`(?:^|[^a-z0-9])(?:${names})$`, 'i') }));
 
 // name=value or "name": "value" inside a line of text. The value needs a digit
 // or a symbol, so "password: required" is left alone.
-const SECRET_ASSIGNMENT = new RegExp(
-  `(?<![a-z0-9])(${Object.values(SECRET_NAMES).join('|')})(["'\\\\]*\\s*[=:]\\s*["'\\\\]*)` +
-  `([^\\s"'\\\\,&;}]{6,})`, 'gi');
-const LOOKS_SECRET = /[\d!@#$%^*+]/; // tested apart from the pattern, which keeps long lines quick
+const SECRET_NAME_IN_TEXT = new RegExp(`(?<![a-z0-9])(${Object.values(SECRET_NAMES).join('|')})(["'\\\\]*\\s*[=:]\\s*["'\\\\]*)`, 'gi');
+const VALUE_IN_TEXT = /[^\s"'\\,&;}]*/y;
+const QUOTED_VALUE = { '"': /(?:[^\s"\\]|\\.)*/y, "'": /(?:[^\s'\\]|\\.)*/y }; // up to the closing quote
+const OPENING_QUOTE = /[=:]\s*(["'])$/;
+const LOOKS_SECRET = /[\d!@#$%^*+]/;
+const MIN_VALUE_LENGTH = 6;
 
 // Only a whole placeholder counts: "hidden" is one, "hidden4Now" is a password.
 const ALREADY_MASKED = /^(?:[*•#xX.\-\s]*|redacted|masked|hidden|removed|protected|\[(?:redacted|masked|hidden|removed|protected)[a-z ]{0,30}\]|null|undefined|true|false)$/i;
@@ -65,26 +67,54 @@ function maskText(text, found) {
     found('token');
     return '[masked token]';
   });
-  return masked.replace(SECRET_ASSIGNMENT, (whole, name, separator, value) => {
-    if (!LOOKS_SECRET.test(value) || isHarmless(value)) return whole;
-    const kind = fieldKind(name);
-    found(kind);
-    return `${name}${separator}[masked ${kind}]`;
-  });
+  return maskAssignments(masked, found);
 }
 
-/** JSON logged as a string is read as JSON; any other text is searched as text. */
+// Looks at every name, also one inside a value that turned out harmless. The
+// extent of a value is worked out once however many names it holds, which
+// keeps long repetitive lines quick.
+function maskAssignments(text, found) {
+  let result = '';
+  let copied = 0;
+  let valueEnd = -1;
+  let lastTelling = -1; // where the value last has a digit or symbol
+  SECRET_NAME_IN_TEXT.lastIndex = 0;
+  for (let match; (match = SECRET_NAME_IN_TEXT.exec(text));) {
+    const start = SECRET_NAME_IN_TEXT.lastIndex;
+    if (start >= valueEnd) {
+      const quote = OPENING_QUOTE.exec(match[2]);
+      const value = quote ? QUOTED_VALUE[quote[1]] : VALUE_IN_TEXT;
+      value.lastIndex = start;
+      valueEnd = start + value.exec(text)[0].length;
+      lastTelling = valueEnd - 1;
+      while (lastTelling >= start && !LOOKS_SECRET.test(text[lastTelling])) lastTelling--;
+    }
+    if (valueEnd - start < MIN_VALUE_LENGTH || lastTelling < start || isHarmless(text.slice(start, valueEnd))) continue;
+    const kind = fieldKind(match[1]);
+    found(kind);
+    result += `${text.slice(copied, start)}[masked ${kind}]`;
+    copied = valueEnd;
+    SECRET_NAME_IN_TEXT.lastIndex = valueEnd;
+  }
+  return result + text.slice(copied);
+}
+
+/**
+ * JSON logged as a string is read as JSON, then searched as text like any
+ * other string: that also covers what parsing hides, such as a repeated key.
+ */
 function maskString(text, path, note, depth) {
+  const found = (kind) => note(kind, path);
+  const plain = maskText(text, found);
   if (/^\s*[{[]/.test(text)) {
-    let parsed;
-    try { parsed = JSON.parse(text); } catch { /* only looks like JSON */ }
-    if (parsed && typeof parsed === 'object') {
+    try {
+      const parsed = JSON.parse(text);
       const before = JSON.stringify(parsed);
       const after = JSON.stringify(walk(parsed, path, note, depth + 1));
-      return after === before ? text : after;
-    }
+      if (after !== before) return maskText(after, found);
+    } catch { /* not JSON, or nested too deeply to read as such */ }
   }
-  return maskText(text, (kind) => note(kind, path));
+  return plain;
 }
 
 /** Everything under a field whose name says it is secret, whatever its shape. */

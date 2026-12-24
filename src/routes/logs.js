@@ -2,8 +2,9 @@ const express = require('express');
 const { normalizeLogEntry, createNoiseFilter } = require('../logs/logEntries');
 const { createSignalDetector } = require('../logs/signals');
 const { traceTransaction, traceJourney } = require('../logs/trace');
-const { traceRecon, listRecons } = require('../logs/recon');
+const { traceRecon, listRecons, compareWithPrevious } = require('../logs/recon');
 const { traceCiba } = require('../logs/ciba');
+const { traceUser } = require('../logs/userActivity');
 const sources = require('../data/sources.json');
 const categories = require('../data/categories.json');
 
@@ -124,6 +125,8 @@ function createRouter({ savedTenants, signals = {} }) {
   lookup('/logs/journey', 'trackingId', 'Journey trace failed', traceJourney);
   lookup('/logs/ciba', 'trackingId', 'CIBA trace failed', traceCiba);
   lookup('/logs/recon', 'reconId', 'Recon trace failed', traceRecon);
+  lookup('/logs/recon/compare', 'reconId', 'Comparing recons failed', compareWithPrevious);
+  lookup('/logs/user', 'user', 'Following the user failed', traceUser);
   lookup('/logs/recons', null, 'Listing recons failed', listRecons);
 
   return router;

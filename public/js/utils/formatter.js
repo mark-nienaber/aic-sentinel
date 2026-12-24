@@ -10,12 +10,13 @@ function syntaxHighlight(obj) {
     json = JSON.stringify(obj, null, 2);
   }
   if (!json) return '';
+  // One pass over whole tokens, so nothing inside a string is taken for a number or a name.
   return json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"([^"]+)"(?=\s*:)/g, '<span class="json-key">"$1"</span>')
-    .replace(/:\s*"([^"]*)"/g, ': <span class="json-string">"$1"</span>')
-    .replace(/:\s*(\d+\.?\d*)/g, ': <span class="json-number">$1</span>')
-    .replace(/:\s*(true|false)/g, ': <span class="json-boolean">$1</span>')
-    .replace(/:\s*(null)/g, ': <span class="json-null">$1</span>');
+    .replace(/("(?:[^"\\]|\\.)*")(\s*:)?|\b(true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g, (token, string, colon, constant) => {
+      if (string) return `<span class="json-${colon ? 'key' : 'string'}">${string}</span>${colon || ''}`;
+      const kind = !constant ? 'number' : constant === 'null' ? 'null' : 'boolean';
+      return `<span class="json-${kind}">${token}</span>`;
+    });
 }
 
 /**

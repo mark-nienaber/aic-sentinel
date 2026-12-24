@@ -84,3 +84,20 @@ test('a long hostile line does not hold up the viewer', () => {
   for (const text of ['cookie:', 'password=', 'api-', 'eyJ', 'authorization: basic ', 'cookie: \\']) maskSecrets(text.repeat(30_000));
   assert.ok(Date.now() - started < 2000);
 });
+
+test('a secret is found where parsing or an earlier name would hide it', () => {
+  const deep = `${'['.repeat(20_000)}"password=Zq81-value"${']'.repeat(20_000)}`;
+  for (const text of ['{"password":"Zq81-value","password":"hidden"}', '{"db_password":"Zq81-value"}', 'password:client_secret:"Zq81-value"', deep]) {
+    assert.doesNotMatch(maskSecrets(text), /Zq81/, text.slice(0, 60));
+    assert.ok(findSecrets({ message: text }).length > 0, text.slice(0, 60));
+  }
+  assert.equal(maskSecrets({ db_password: 'Zq81-value' }).db_password, '[masked password]');
+});
+
+test('a quoted value is masked whole, also when a repeated key hides it from the JSON', () => {
+  const text = '{"password":"ab,Secret123","password":null}';
+  assert.ok(!maskSecrets(text).includes('Secret123'));
+  assert.equal(maskSecrets('login password="a;b}c&9xyz" ok'), 'login password="[masked password]" ok');
+  assert.equal(maskSecrets('"password":"", "count":"1234567"'), '"password":"", "count":"1234567"');
+  assert.equal(maskSecrets('password: "must have 8 characters"'), 'password: "must have 8 characters"');
+});

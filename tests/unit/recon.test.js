@@ -175,3 +175,87 @@ test('a server error logged many times is one line with a count', () => {
   const warning = (ms) => ({ timestamp: at(ms), source: 'idm-core', type: 'text/plain', payload: 'WARNING: Failed to create target object' });
   assert.deepEqual(buildRecon(R, entries, { serverErrors: [warning(1), warning(2)] }).serverErrors.map((line) => line.count), [2]);
 });
+
+// ── Comparing runs ──────────────────────────────────────────────────────
+const { compareRecons, compareWithPrevious } = require('../../src/logs/recon');
+const P = 'recon-0000-0001';
+const inRun = (reconId, row) => ({ ...row, payload: { ...row.payload, reconId } });
+const ok = (n) => object(100, 'SUCCESS', 'CONFIRMED', 'IGNORE', n);
+const bad = (n, message = 'Policy failed') => object(100, 'FAILURE', 'ABSENT', 'CREATE', n, { message });
+const idsOf = (list) => list.map((item) => item.id.split('/').pop());
+
+test('comparing runs separates new, changed, remaining, fixed and unseen problems', () => {
+  const before = [ok(1), bad(2), bad(3), bad(4), bad(5)].map((row) => inRun(P, row));
+  const now = [bad(1), bad(2), bad(3, 'Script error'), ok(4), bad(6)];
+  const result = compareRecons(buildRecon(R, now), buildRecon(P, before));
+
+  assert.deepEqual([idsOf(result.started), idsOf(result.changed), idsOf(result.remaining), idsOf(result.fixed), idsOf(result.unseen)],
+    [['1', '6'], ['3'], ['2'], ['4'], ['5']]);
+  assert.deepEqual(result.started.map((item) => item.before), ['no problem', 'not in that run']);
+  assert.deepEqual([result.changed[0].before, result.changed[0].reason], ['Policy failed', 'Script error']);
+});
+
+test('the same failure with another generated ID in it is still the same problem', () => {
+  const text = (id) => `Entry ${id}-9385-47d3-91e9-09825fe66b3e violates the schema`;
+  const result = compareRecons(buildRecon(R, [bad(1, text('6fe2636f'))]), buildRecon(P, [inRun(P, bad(1, text('aaaa1111')))]));
+  assert.deepEqual([result.remaining.length, result.changed.length], [1, 0]);
+});
+
+function reconTenant(runs) {
+  const calls = [];
+  return { calls, async query(params) {
+    calls.push(params);
+    if (params.reconId) return { data: { result: runs[params.reconId] || [] } };
+    const [from, to] = [Date.parse(params.beginTime), Date.parse(params.endTime)];
+    const summaries = Object.values(runs).flat().filter((row) => row.payload.entryType === 'summary' && Date.parse(row.timestamp) > from && Date.parse(row.timestamp) <= to);
+    return { data: { result: summaries } };
+  } };
+}
+const DAY = 24 * 60 * 60 * 1000;
+const run = (reconId, ms, state, rows) => [...rows, recon(100, { entryType: 'summary', status: 'SUCCESS', messageDetail: { state, started: at(ms), ended: at(ms + 900) } })]
+  .map((row) => ({ ...inRun(reconId, row), timestamp: at(ms + 900) }));
+
+test('the previous run is the last complete one of the same mapping, days back if need be', async () => {
+  const client = reconTenant({
+    [R]: run(R, 0, 'SUCCESS', [bad(1)]),
+    'recon-cancelled': run('recon-cancelled', -60_000, 'CANCELED', []),
+    [P]: run(P, -2.5 * DAY, 'SUCCESS', [ok(1)]),
+    'recon-older-one': run('recon-older-one', -2.6 * DAY, 'SUCCESS', [])
+  });
+  const result = await compareWithPrevious(client, { reconId: R });
+
+  assert.equal(result.previous.reconId, P);
+  assert.deepEqual(idsOf(result.started), ['1']);
+  for (const call of client.calls.filter((entry) => entry.beginTime)) assert.ok(Date.parse(call.endTime) - Date.parse(call.beginTime) < DAY);
+});
+
+test('with nothing to compare with, it says so within a week of searches', async () => {
+  const client = reconTenant({ [R]: run(R, 0, 'SUCCESS', []) });
+  assert.equal((await compareWithPrevious(client, { reconId: R })).previous, null);
+  assert.equal(client.calls.length, 8);
+});
+
+test('a mapping name cannot break out of the filter', async () => {
+  const rows = run(R, 0, 'SUCCESS', []).map((row) => ({ ...row, payload: { ...row.payload, mapping: 'x" or /a pr' } }));
+  await assert.rejects(compareWithPrevious(reconTenant({ [R]: rows }), { reconId: R }), /must not contain quotes/);
+});
+
+test('looking back for the run before leaves no gap between days', async () => {
+  const windows = [];
+  const client = { query: async ({ beginTime, endTime, queryFilter }) => {
+    if (queryFilter?.includes('/payload/mapping eq')) { windows.push([Date.parse(beginTime), Date.parse(endTime)]); return { data: { result: [] } }; }
+    return { data: { result: [{ timestamp: '2026-12-24T02:00:00Z', source: 'idm-recon', type: 'application/json', payload: { eventName: 'recon', entryType: 'start', reconId: 'recon-12345', mapping: 'csv_user', transactionId: 'txn-12345/0' } }] } };
+  } };
+  await compareWithPrevious(client, { reconId: 'recon-12345', beginTime: '2026-12-24T00:00:00Z', endTime: '2026-12-24T12:00:00Z' });
+  assert.equal(windows.length, 7);
+  for (let i = 1; i < windows.length; i++) assert.ok(windows[i][1] >= windows[i - 1][0]);
+  assert.ok(windows.every(([begin, end]) => end - begin <= 24 * 60 * 60 * 1000));
+});
+
+test('a record known only by its target in one run is matched with the other run', () => {
+  const missing = object(100, 'SUCCESS', 'SOURCE_MISSING', 'REPORT', 1, { sourceObjectId: null });
+  const there = compareRecons(buildRecon(R, [ok(1)]), buildRecon(P, [inRun(P, missing)]));
+  assert.deepEqual([there.fixed.length, there.unseen.length], [1, 0]);
+  const gone = compareRecons(buildRecon(R, [missing]), buildRecon(P, [inRun(P, ok(1))]));
+  assert.deepEqual(gone.started.map((item) => item.before), ['no problem']);
+});

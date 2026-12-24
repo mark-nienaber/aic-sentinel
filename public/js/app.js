@@ -1,4 +1,7 @@
 // Short names for the risk IDs the server attaches to rows (src/logs/signals.js).
+// A service account signing in is labelled, but is nothing to look into.
+const isFlagged = (log) => (log.risks || []).some((risk) => risk.id !== 'service-login');
+
 const RISK_LABELS = {
   'failed-login': 'Failed login',
   'brute-force': 'Brute force',
@@ -11,6 +14,8 @@ const RISK_LABELS = {
   'access-denied-burst': 'Denied burst',
   'agent-privileged-action': 'Agent privileged action',
   'no-authentication': 'No authentication',
+  'service-login': 'Service login',
+  'service-account-address': 'New service address',
   'secret-in-log': 'Secret in log'
 };
 
@@ -146,6 +151,16 @@ document.addEventListener('alpine:init', () => {
     reconIdToOpen: '',
     reconGroup: '',
     reconLimit: 50,
+    comparison: null,       // this recon against the run before it
+    comparisonLoading: false,
+    comparisonError: '',
+
+    // Following one person
+    showUserSearch: false,
+    userToFollow: '',
+    userDay: 0,
+    userKind: '',           // show only this kind of step
+    traceBack: null,        // what the panel showed before a step was opened
 
     // Names for IDs: learnt from loaded entries, and given by the user
     learntNames: {},
@@ -373,6 +388,7 @@ document.addEventListener('alpine:init', () => {
     isTraced(log) {
       if (!this.traceOpen || !log.transactionId) return false;
       if (this.trace.scope === 'recon') return Boolean(log.payload) && log.payload.reconId === this.trace.traceId;
+      if (this.trace.scope === 'user') return this.trace.requestIds.has(log.traceId);
       if (this.trace.scope === 'ciba') return this.trace.steps.some(step => step.requestId === log.traceId);
       const id = log.traceId || log.transactionId;
       if (this.trace.scope === 'journey') return (this.trace.requests || []).some(request => request.traceId === id);
@@ -581,7 +597,7 @@ document.addEventListener('alpine:init', () => {
 
       // Risk and actor filters
       if (this.riskFilter === 'ANY') {
-        result = result.filter(l => l.risks && l.risks.length > 0);
+        result = result.filter(isFlagged);
       } else if (this.riskFilter === 'HIGH') {
         result = result.filter(l => this.riskSeverity(l) === 'high');
       }
@@ -1002,7 +1018,7 @@ document.addEventListener('alpine:init', () => {
 
     // ── Risks and actors ────────────────────────────────────────────────
     get riskyLogCount() {
-      return this.logs.reduce((count, log) => count + (log.risks && log.risks.length > 0 ? 1 : 0), 0);
+      return this.logs.reduce((count, log) => count + (isFlagged(log) ? 1 : 0), 0);
     },
 
     get agentLogCount() {
@@ -1041,6 +1057,7 @@ document.addEventListener('alpine:init', () => {
     async traceTransaction(log, { requestOnly = false } = {}) {
       const id = log.traceId || log.transactionId;
       if (!id) return;
+      this.traceBack = null;
       // Part of a recon: the recon is what someone wants to follow.
       if (!requestOnly && log.payload && log.payload.reconId) return this.openRecon(log.payload.reconId, log);
       // The list is left as it is, with this request's rows highlighted, so
@@ -1158,7 +1175,8 @@ document.addEventListener('alpine:init', () => {
       const request = ++this._traceRequestCounter;
       const isCurrent = () => this.trace && this.trace.request === request;
       if (!this.showTrace) this._traceReturnFocus = document.activeElement;
-      this.trace = { traceId: id, scope, request, origin, events: [], steps: [], requests: [], summary: null, recon: null, ciba: null, truncated: false, complete: false };
+      this.traceBack = null;
+      this.trace = { traceId: id, scope, request, origin, user: null, requestIds: new Set(), events: [], steps: [], requests: [], summary: null, recon: null, ciba: null, truncated: false, complete: false };
       this.traceError = '';
       this.showTrace = true;
       this.traceLoading = true;
@@ -1189,10 +1207,14 @@ document.addEventListener('alpine:init', () => {
       const when = at || Date.parse(origin && origin.timestamp) || Date.now();
       this.reconGroup = '';
       this.reconLimit = 50;
+      this.comparison = null;
+      this.comparisonError = '';
+      this.comparisonLoading = false;
       return this._openByID('recon', reconId, {
         origin, at: when, reach: RECON_WINDOW, path: '/api/logs/recon', field: 'reconId',
         read: (recon) => {
           this._learnNames(recon.objects);
+          this._addNames(recon.names);
           return { recon: { ...recon, objects: recon.objects.map((object, index) => ({ ...object, index, expanded: object.failed && index < 3 })) } };
         }
       });
@@ -1231,6 +1253,7 @@ document.addEventListener('alpine:init', () => {
         if (day !== Number(this.reconsDay)) return; // another day was chosen meanwhile
         if (data.error) this.reconsError = data.error;
         else {
+          this._addNames(data.names);
           this.recons = data.runs;
           this.reconsTruncated = data.truncated;
         }
@@ -1294,6 +1317,131 @@ document.addEventListener('alpine:init', () => {
       return recon.objects.some(object => object.failed || object.changed || object.attention) ? `${count} that failed, changed or need attention` : `All ${count} objects`;
     },
 
+    // ── Comparing with the run before ───────────────────────────────────
+    async compareRecon() {
+      const { run } = this.trace.recon;
+      const request = this.trace.request;
+      const isCurrent = () => this.trace && this.trace.request === request;
+      const at = Date.parse(run.startedAt || run.endedAt);
+      this.comparisonLoading = true;
+      this.comparisonError = '';
+      try {
+        const res = await fetch('/api/logs/recon/compare', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: this.selectedTenantId, reconId: run.reconId,
+            beginTime: new Date(at - RECON_WINDOW).toISOString(),
+            endTime: new Date(Math.min(at + RECON_WINDOW, Date.now())).toISOString()
+          })
+        });
+        const data = await res.json();
+        if (!isCurrent()) return;
+        if (data.error) this.comparisonError = data.error;
+        else this.comparison = data;
+      } catch (e) {
+        if (isCurrent()) this.comparisonError = 'Network error: ' + e.message;
+      } finally {
+        if (isCurrent()) this.comparisonLoading = false;
+      }
+    },
+
+    // The parts of a comparison that have something in them.
+    get comparisonParts() {
+      const compared = this.comparison;
+      if (!compared || !compared.previous) return [];
+      return [
+        { key: 'started', title: 'New problems', mark: 'mark-high' },
+        { key: 'changed', title: 'Failing for another reason', mark: 'mark-high' },
+        { key: 'remaining', title: 'Still a problem', mark: 'mark-medium' },
+        { key: 'fixed', title: 'No longer a problem', mark: 'mark-ok' },
+        { key: 'unseen', title: 'Not compared this time', mark: 'mark-plain' }
+      ].map(part => ({ ...part, items: compared[part.key] })).filter(part => part.items.length > 0);
+    },
+
+    comparisonWarning() {
+      const compared = this.comparison;
+      if (!compared || !compared.previous) return '';
+      if (compared.truncated) return 'One of the runs is too large to list whole. Its failures are compared, but some records may be missing.';
+      if ([compared.current, compared.previous].some(run => run.state !== 'SUCCESS')) return 'One of the runs did not finish, so some records were not compared.';
+      return '';
+    },
+
+    openPreviousRun() {
+      const { previous } = this.comparison;
+      this._openFrom('the later run', () => this.openRecon(previous.reconId, null, Date.parse(previous.startedAt || previous.endedAt)));
+    },
+
+    // Open something from the panel, with a way back to what it shows now.
+    _openFrom(name, open) {
+      const back = { name, trace: this.trace, comparison: this.comparison };
+      open();
+      this.traceBack = back;
+    },
+
+    goBack() {
+      const { trace, comparison } = this.traceBack;
+      this._traceRequestCounter++; // whatever is still loading no longer counts
+      this.trace = { ...trace, request: this._traceRequestCounter };
+      this.comparison = comparison;
+      this.traceLoading = false;
+      this.comparisonLoading = false;
+      this.traceError = '';
+      this.traceBack = null;
+    },
+
+    // ── Following one person ────────────────────────────────────────────
+    followUser(user, at = Date.now()) {
+      const who = String(user || '').trim();
+      if (!who) return;
+      this.showUserSearch = false;
+      this.userKind = '';
+      return this._openByID('user', who, {
+        at, reach: RECON_WINDOW, path: '/api/logs/user', field: 'user',
+        read: (activity) => {
+          this._addNames(activity.names);
+          return { user: activity, requestIds: new Set(activity.steps.map(step => step.requestId)) };
+        }
+      });
+    },
+
+    // From a trace or recon: the same person, around the same time.
+    followFrom(user) {
+      const { events, recon, summary } = this.trace;
+      const at = Date.parse((recon && recon.run.startedAt) || (summary && summary.startedAt) || (events[0] && events[0].timestamp)) || Date.now();
+      this._openFrom('what was open', () => this.followUser(user, at));
+    },
+
+    searchUser() {
+      this.followUser(this.userToFollow, Date.now() - Number(this.userDay) * 24 * HOUR - RECON_WINDOW);
+    },
+
+    // The managed user a recon object is about, or its name when none exists yet.
+    userOf(object) {
+      const id = /^managed\/\w*user\/([^/]+)$/.exec(object.targetId || '');
+      return id ? id[1] : object.name || '';
+    },
+
+    get userSteps() {
+      const steps = (this.trace && this.trace.user && this.trace.user.steps) || [];
+      return this.userKind ? steps.filter(step => step.kind === this.userKind) : steps;
+    },
+
+    get userKinds() {
+      const names = { 'sign-in': 'Sign-ins', account: 'Account changes', recon: 'Recons', sync: 'Syncs', request: 'Requests', action: 'Actions on others' };
+      const steps = (this.trace && this.trace.user && this.trace.user.steps) || [];
+      return Object.entries(names).map(([kind, name]) => ({ kind, name, count: steps.filter(step => step.kind === kind).reduce((sum, step) => sum + step.count, 0) }))
+        .filter(({ count }) => count > 0);
+    },
+
+    openUserStep(step) {
+      if (!step.requestId && !step.reconId) return;
+      this._openFrom(this.named(this.trace.traceId), () => {
+        if (step.reconId) this.openRecon(step.reconId, null, Date.parse(step.at));
+        else this.traceTransaction({ traceId: step.requestId, transactionId: step.transactionId, timestamp: step.at }, { requestOnly: true });
+      });
+    },
+
     // ── CIBA ────────────────────────────────────────────────────────────
     openCiba() {
       const { summary, origin, events } = this.trace;
@@ -1336,6 +1484,15 @@ document.addEventListener('alpine:init', () => {
       if (Object.keys(learnt).some(id => this.learntNames[id] !== learnt[id])) this.learntNames = { ...this.learntNames, ...learnt };
     },
 
+    // Names the server looked up: { id: name }.
+    _addNames(names) {
+      const learnt = { ...this.learntNames };
+      for (const [id, name] of Object.entries(names || {})) {
+        if (!learnt[id] || !/^service account /.test(name)) learnt[id] = name;
+      }
+      this.learntNames = learnt;
+    },
+
     giveName(id) {
       const name = window.prompt(`Name to show for ${id}. Leave empty to remove it. Kept in this browser only.`, this.names[id.toLowerCase()] || '');
       if (name === null) return;
@@ -1348,11 +1505,11 @@ document.addEventListener('alpine:init', () => {
 
     // What the panel is showing, in its title and its status line.
     get traceTitle() {
-      return { journey: 'Journey', recon: 'Recon', ciba: 'CIBA request' }[this.trace && this.trace.scope] || 'Request trace';
+      return { journey: 'Journey', recon: 'Recon', ciba: 'CIBA request', user: 'User activity' }[this.trace && this.trace.scope] || 'Request trace';
     },
 
     get traceIdName() {
-      return { journey: 'tracking ID of this journey', recon: 'recon ID', ciba: 'tracking ID of this CIBA request' }[this.trace && this.trace.scope] || 'request ID';
+      return { journey: 'tracking ID of this journey', recon: 'recon ID', user: 'username or ID', ciba: 'tracking ID of this CIBA request' }[this.trace && this.trace.scope] || 'request ID';
     },
 
     get traceStatus() {
@@ -1360,6 +1517,7 @@ document.addEventListener('alpine:init', () => {
       if (!trace) return '';
       if (trace.scope === 'journey') return `Whole journey from the tenant: ${trace.requests.length} ${trace.requests.length === 1 ? 'request' : 'requests'}.`;
       if (trace.scope === 'recon') return trace.recon && trace.recon.run.mapping ? 'Whole recon from the tenant.' : 'No entries with this recon ID were logged in this period.';
+      if (trace.scope === 'user') return trace.user && trace.user.steps.length > 0 ? 'From AM and IDM, over 24 hours.' : 'Nothing was logged for this user in this period. Usernames must match exactly.';
       if (trace.scope === 'ciba') return 'Whole CIBA request from the tenant.';
       return 'Full trace from the tenant, across AM and IDM.';
     },
@@ -1500,8 +1658,9 @@ document.addEventListener('alpine:init', () => {
       }
       if (event.key === 'Escape') {
         if (this.inspected) { this.closeInspector(); return; }
-        if (this.showSettings || this.showHistory || this.showRecons || this.showExport || this.showNoiseDropdown) {
+        if (this.showSettings || this.showHistory || this.showRecons || this.showUserSearch || this.showExport || this.showNoiseDropdown) {
           this.showRecons = false;
+          this.showUserSearch = false;
           this.showSettings = false;
           this.showHistory = false;
           this.showExport = false;

@@ -445,3 +445,13 @@ input[type="datetime-local"] { min-width: 0; }
 .lane-tenant { --lane: var(--am); }
 .lane-customer { --lane: var(--idm); }
 .lane-name { font-weight: 500; color: var(--lane); }
+
+/* ── Comparing two runs ──────────────────────────────────────────────── */
+.compare-part { border-top: 1px solid var(--rule-soft); padding: 6px 0; }
+.compare-part summary { cursor: pointer; }
+.compare-item { padding: 5px 0 5px 12px; border-left: 2px solid var(--rule); margin: 6px 0 0 4px; }
+
+/* ── One user's activity ─────────────────────────────────────────────── */
+.user-step { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 10px; width: 100%; padding: 7px 8px; border-top: 1px solid var(--rule-soft); font-size: 12px; text-align: left; }
+.user-step:hover { background: rgb(var(--s-700) / 0.5); }
+.user-step.is-error { box-shadow: inset 3px 0 0 var(--high-fg); }

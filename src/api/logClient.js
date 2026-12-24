@@ -87,6 +87,15 @@ function assertFilterId(id, what) {
   }
 }
 
+/** A value from outside, quoted for a query filter. Throws when it could end the quotes. */
+function quoted(value, what) {
+  const text = String(value ?? '').trim();
+  if (!text || text.length > 200 || /["\\\u0000-\u001f]/.test(text)) {
+    throw new LogApiError({ kind: 'bad_request', message: `${what} must be 1 to 200 characters and must not contain quotes or backslashes` });
+  }
+  return `"${text}"`;
+}
+
 /** Filter matching every entry that carries a tracking ID (a session or token alias). */
 function trackingFilter(trackingId) {
   assertFilterId(trackingId, 'Tracking ID');
@@ -288,3 +297,4 @@ class LogClient {
 
 module.exports = LogClient;
 module.exports.LogApiError = LogApiError;
+module.exports.quoted = quoted;

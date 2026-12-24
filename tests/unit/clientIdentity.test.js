@@ -47,3 +47,21 @@ test('the key is kept across restarts, never sent, and replaced if damaged', (t)
   rememberIdentity(file);
   assert.match(fs.readFileSync(file, 'utf8'), /^[0-9a-f]{64}\n$/);
 });
+
+test('a name accounts for one log entry; the same entry fetched again is still recognised', () => {
+  const name = userAgent(NOW);
+
+  assert.equal(isOwnUserAgent(name, at(500), 'entry-1'), true);
+  assert.equal(isOwnUserAgent(name, at(900), 'entry-2'), false, 'copied at once');
+  assert.equal(isOwnUserAgent(name, at(500), 'entry-1'), true);
+});
+
+test('a copy seen before the original loses its claim once the original is seen', () => {
+  const now = Date.parse('2026-12-24T10:00:00Z');
+  const name = userAgent(now);
+  const original = ['2026-12-24T10:00:01Z', 'original'];
+  const copy = ['2026-12-24T10:00:30Z', 'copy'];
+  isOwnUserAgent(name, ...copy);
+  assert.equal(isOwnUserAgent(name, ...original), true);
+  assert.equal(isOwnUserAgent(name, ...copy), false);
+});

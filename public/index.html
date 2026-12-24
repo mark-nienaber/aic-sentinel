@@ -116,7 +116,7 @@
         <div x-show="keychainWarning" class="text-xs text-warn" x-text="keychainWarning"></div>
       </div>
 
-      <p class="text-center text-slate-500 text-xs mt-4 cursor-pointer select-none" @click="handleVersionClick()" x-text="'v1.0.0'"></p>
+      <p class="text-center text-slate-500 text-xs mt-4 cursor-pointer select-none" @click="handleVersionClick()" x-text="'v2.0.0'"></p>
     </div>
   </div>
 
@@ -142,6 +142,10 @@
         <button @click="toggleRecons()" :class="showRecons ? 'is-on' : ''" class="icon-button" title="IDM reconciliations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
           <span>Recons</span>
+        </button>
+        <button @click="showUserSearch = !showUserSearch" :class="showUserSearch ? 'is-on' : ''" class="icon-button" title="Everything one user did or had done to them">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+          <span>User</span>
         </button>
         <button @click="showExport = true" class="icon-button" title="Export logs">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
@@ -462,6 +466,9 @@
 
             <div class="flex-1 min-h-0 overflow-y-auto">
               <!-- A login is several requests. Offer the whole journey, or the way back. -->
+              <div x-show="traceBack" class="px-4 py-2 border-b border-slate-700">
+                <button @click="goBack()" class="control" x-text="traceBack ? 'Back to ' + traceBack.name : ''"></button>
+              </div>
               <div x-show="(trace.scope === 'recon' || trace.scope === 'ciba') && trace.origin" class="px-4 py-2 border-b border-slate-700">
                 <button @click="showRequestOnly()" class="control">Show only the request I opened</button>
               </div>
@@ -497,6 +504,39 @@
                       <div><dt>Started</dt><dd x-text="formatDateTime(trace.recon.run.startedAt)"></dd></div>
                       <div><dt>By</dt><dd><button class="name-button" @click="giveName(trace.recon.run.startedBy)" :title="trace.recon.run.startedBy + '. Select to name this ID.'" x-text="named(trace.recon.run.startedBy) || '-'"></button></dd></div>
                     </dl>
+                  </div>
+
+                  <div class="px-4 py-3 border-b border-slate-700 text-xs">
+                    <button x-show="!comparison" @click="compareRecon()" :disabled="comparisonLoading" class="control" x-text="comparisonLoading ? 'Finding the last complete run…' : 'Compare with the last complete run'"></button>
+                    <p x-show="comparisonError" class="notice-error rounded-md px-3 py-2 mt-2" x-text="comparisonError"></p>
+                    <template x-if="comparison">
+                      <div>
+                        <p x-show="!comparison.previous" class="text-slate-300">This mapping has no earlier run in the last 7 days.</p>
+                        <template x-if="comparison.previous">
+                          <div class="space-y-2">
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <h3 class="font-medium text-slate-400" x-text="'Since the run of ' + formatDateTime(comparison.previous.startedAt)"></h3>
+                              <button class="link-button" @click="openPreviousRun()">Open that run</button>
+                            </div>
+                            <p x-show="comparisonWarning()" class="notice-warn rounded-md px-3 py-2" x-text="comparisonWarning()"></p>
+                            <p x-show="comparisonParts.length === 0" class="text-slate-300">Neither run had a problem.</p>
+                            <template x-for="part in comparisonParts" :key="part.key">
+                              <details class="compare-part" :open="part.key === 'started' || part.key === 'changed'">
+                                <summary><span class="mark tabular" :class="part.mark" x-text="part.items.length"></span> <span class="text-ink font-medium" x-text="part.title"></span></summary>
+                                <template x-for="item in part.items.slice(0, 100)" :key="item.id">
+                                  <div class="compare-item">
+                                    <div class="text-ink break-words" x-text="named(item.name)"></div>
+                                    <div x-show="item.reason" class="text-slate-300 break-words" x-text="named(item.reason)"></div>
+                                    <div x-show="part.key !== 'remaining'" class="text-slate-400 break-words" x-text="'Before: ' + named(item.before)"></div>
+                                  </div>
+                                </template>
+                                <p x-show="part.items.length > 100" class="text-slate-400 pl-3" x-text="'and ' + (part.items.length - 100) + ' more'"></p>
+                              </details>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
                   </div>
 
                   <div x-show="trace.recon.problems.length > 0" class="px-4 py-3 border-b border-slate-700">
@@ -547,6 +587,7 @@
                               <div><dt>Source</dt><dd class="is-code break-all" x-text="object.sourceId || 'none'"></dd></div>
                               <div><dt>Target</dt><dd class="is-code break-all" x-text="object.targetId || 'none'"></dd></div>
                             </dl>
+                            <button x-show="userOf(object)" class="link-button" @click="followFrom(userOf(object))">Show all activity of this user</button>
                             <div x-show="object.ambiguousTargetIds.length > 0"><span class="text-slate-400">Matched several targets:</span> <span class="font-mono break-all" x-text="object.ambiguousTargetIds.map(id => named(id)).join(', ')"></span></div>
                             <div x-show="object.evidence.length > 0">
                               <div class="text-slate-400 mb-1">Also logged about this object</div>
@@ -577,6 +618,43 @@
                         <span class="time-track" aria-hidden="true"><span class="time-bar" :style="{ left: '0%', width: Math.max(1, 100 * phase.sum / trace.recon.run.phases[0].sum) + '%' }"></span></span>
                         <span class="tabular text-slate-400" x-text="formatDuration(phase.sum) + (phase.count > 1 ? ' over ' + phase.count : '')"></span>
                       </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <!-- USER: what one person did or had done to them -->
+              <template x-if="trace.user && trace.user.steps.length > 0">
+                <div class="px-4 py-3 space-y-3">
+                  <dl class="fields">
+                    <div><dt>Username</dt><dd x-text="trace.user.usernames.join(', ') || 'not logged'"></dd></div>
+                    <div><dt>ID</dt><dd class="is-code break-all" x-text="trace.user.ids.join(', ') || 'not logged'"></dd></div>
+                    <div><dt>Signed in</dt><dd x-text="trace.user.totals.signIns + (trace.user.totals.failedSignIns > 0 ? ', ' + trace.user.totals.failedSignIns + ' failed' : '')"></dd></div>
+                    <div><dt>From</dt><dd class="is-code break-all" x-text="trace.user.addresses.join(', ') || '-'"></dd></div>
+                  </dl>
+                  <p x-show="trace.user.ids.length > 1" class="notice-warn text-xs rounded-md px-3 py-2">More than one account has this username, for example in two realms. All of them are shown.</p>
+                  <div class="flex flex-wrap gap-1.5" role="group" aria-label="Show only">
+                    <template x-for="item in userKinds" :key="item.kind">
+                      <button class="control" :class="userKind === item.kind ? 'is-on' : ''" :aria-pressed="userKind === item.kind ? 'true' : 'false'" @click="userKind = userKind === item.kind ? '' : item.kind" x-text="item.name + ' ' + item.count"></button>
+                    </template>
+                  </div>
+                  <div>
+                    <template x-for="(step, stepIndex) in userSteps" :key="stepIndex">
+                      <button class="user-step" :class="step.tone === 'bad' ? 'is-error' : ''" @click="openUserStep(step)" title="Open the request behind this">
+                        <span class="tabular font-mono text-slate-400" x-text="formatDateTime(step.at)"></span>
+                        <span class="min-w-0">
+                          <span class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-medium text-ink" x-text="step.title"></span>
+                            <span x-show="step.count > 1" class="mark mark-plain tabular" x-text="step.count + ' times'"></span>
+                            <template x-for="risk in step.risks.filter(risk => risk.id !== 'failed-login')" :key="risk.id">
+                              <span class="mark" :class="'mark-' + risk.severity" :title="named(risk.reason)" x-text="riskName(risk.id)"></span>
+                            </template>
+                          </span>
+                          <span x-show="step.detail" class="block text-slate-300 break-words" x-text="named(step.detail)"></span>
+                          <span x-show="step.note" class="block text-error break-words" x-text="named(step.note)"></span>
+                          <span x-show="step.by" class="block text-slate-400 break-words" x-text="'by ' + named(step.by)"></span>
+                        </span>
+                      </button>
                     </template>
                   </div>
                 </div>
@@ -613,7 +691,8 @@
                     <div><dt>Events</dt><dd><span x-text="trace.summary.eventCount"></span><span x-show="trace.summary.problems > 0" class="text-warn" x-text="', ' + trace.summary.problems + ' warnings or errors'"></span></dd></div>
                     <div><dt>Who</dt><dd>
                       <template x-for="who in trace.summary.principals" :key="who">
-                        <button class="name-button" @click="giveName(who)" :title="who + '. Select to name this ID.'" x-text="named(who)"></button>
+                        <span class="block"><button class="name-button" @click="giveName(who)" :title="who + '. Select to name this ID.'" x-text="named(who)"></button>
+                        <button class="link-button" @click="followFrom(who)" :aria-label="'Show all activity of ' + named(who)">All activity</button></span>
                       </template>
                       <span x-show="trace.summary.principals.length === 0">-</span></dd></div>
                     <div><dt>From</dt><dd class="is-code" x-text="trace.summary.clientAddresses.join(', ') || '-'"></dd></div>
@@ -682,7 +761,7 @@
               </div>
               </template>
 
-              <div x-show="trace.events.length === 0 && !traceLoading && trace.scope !== 'recon'" class="p-8 text-center text-slate-400 text-sm">No log entries found for this request.</div>
+              <div x-show="trace.events.length === 0 && !traceLoading && trace.scope !== 'recon' && trace.scope !== 'user'" class="p-8 text-center text-slate-400 text-sm">No log entries found for this request.</div>
               <template x-for="(event, index) in trace.events" :key="index">
                 <div>
                   <div x-show="requestHeading(event, index)" class="request-heading">
@@ -772,7 +851,7 @@
         </div>
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" x-model="autoScroll" class="rounded border-slate-500 bg-slate-900 text-ping-orange focus:ring-ping-orange">
-          <span class="text-xs text-slate-300">Auto-scroll to bottom</span>
+          <span class="text-xs text-slate-300">Keep the view on the newest logs</span>
         </label>
       </div>
 
@@ -851,7 +930,7 @@
 
 
 
-      <p class="text-[11px] text-slate-500 mt-6 text-center cursor-default select-none" @click="handleVersionClick()" x-text="'v1.0.0'"></p>
+      <p class="text-[11px] text-slate-500 mt-6 text-center cursor-default select-none" @click="handleVersionClick()" x-text="'v2.0.0'"></p>
     </div>
   </div>
 
@@ -1010,6 +1089,25 @@
         </template>
       </div>
     </div>
+  </div>
+
+  <!-- USER SEARCH (slide-over) -->
+  <div x-show="showUserSearch" class="fixed top-0 right-0 h-full w-[26rem] max-w-full bg-slate-800 border-l border-slate-700 shadow-2xl z-50 overflow-y-auto" role="dialog" aria-label="User activity">
+    <form class="p-4 space-y-4" @submit.prevent="searchUser()">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-ink">User activity</h2>
+        <button type="button" @click="showUserSearch = false" class="icon-button" aria-label="Close user activity">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="text-xs text-slate-300">Sign-ins, account changes, recons and requests of one user, in one list.</p>
+      <input type="text" x-model="userToFollow" class="control w-full font-mono" placeholder="Username or user ID" aria-label="Username or user ID" autocomplete="off">
+      <select x-model="userDay" class="control w-full" aria-label="Period of user activity">
+        <option value="0">Last 24 hours</option>
+        <template x-for="day in 29" :key="day"><option :value="day" x-text="(day * 24) + ' to ' + ((day + 1) * 24) + ' hours ago'"></option></template>
+      </select>
+      <button class="control">Show activity</button>
+    </form>
   </div>
 
   <!-- EXPORT MODAL -->

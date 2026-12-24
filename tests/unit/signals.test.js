@@ -432,3 +432,41 @@ test('the platform\'s own root realm journeys are admin logins, not journeys wit
   detector.annotate(row({ ...common, eventName: 'AM-NODE-LOGIN-COMPLETED', entries: [{ info: { treeName: 'Internal', nodeType: 'ScriptedDecisionNode', nodeOutcome: 'True' } }] }));
   assert.deepEqual(ids(detector.annotate(row(login('svc', 'SUCCESSFUL', { ...common, entries: [{ info: { treeName: 'Internal' } }] })))), ['admin-login']);
 });
+
+// ── Service accounts ────────────────────────────────────────────────────
+const SERVICE = '4925a738-48c8-4862-8a87-225d1bf58527';
+const serviceLogin = (extra = {}) => login(SERVICE, 'SUCCESSFUL', {
+  realm: '/', userId: `id=${SERVICE},ou=user,ou=am-config`, entries: [{ info: { treeName: 'FRServiceAccountInternal' } }], ...extra
+});
+const serviceCall = (ip, extra = {}) => ({ eventName: 'access', userId: SERVICE, roles: ['internal/role/openidm-svcacct'], client: { ip }, transactionId: `svc-${ip}/0`, ...extra });
+
+test('a service account signing in is a low risk of its own, not an administrator', () => {
+  assert.deepEqual(createSignalDetector().annotate(row(serviceLogin())).risks.map((risk) => [risk.id, risk.severity]), [['service-login', 'low']]);
+});
+
+test('only the platform journey and a matching ID make it a service account', () => {
+  for (const extra of [{ entries: [{ info: { treeName: 'FRLogin' } }] }, { principal: ['jane.doe'] }, { userId: 'id=someone,ou=user,ou=am-config' }]) {
+    assert.deepEqual(ids(createSignalDetector().annotate(row(serviceLogin(extra)))), ['admin-login']);
+  }
+});
+
+test('a service account used from a second address is flagged once', () => {
+  const detector = createSignalDetector();
+  const from = (ip) => ids(detector.annotate(row(serviceCall(ip), { source: 'idm-access' })));
+
+  assert.deepEqual([from('203.0.113.5'), from('10.1.2.3'), from('203.0.113.5')], [[], [], []], 'its usual address, and the platform inside');
+  assert.deepEqual(from('198.51.100.7'), ['service-account-address']);
+  assert.deepEqual(from('198.51.100.7'), []);
+});
+
+test('a person using two addresses is not a service account', () => {
+  const detector = createSignalDetector();
+  for (const ip of ['203.0.113.5', '198.51.100.7']) {
+    assert.deepEqual(ids(detector.annotate(row(serviceCall(ip, { roles: ['internal/role/openidm-authorized'] }), { source: 'idm-access' }))), []);
+  }
+});
+
+test('creating or deleting an account is not a password change', () => {
+  const activity = (operation) => ids(createSignalDetector().annotate(row({ eventName: 'activity', operation, passwordChanged: true, objectId: 'managed/user/1' }, { source: 'idm-activity' })));
+  assert.deepEqual([activity('CREATE'), activity('DELETE'), activity('PATCH')], [[], [], ['credential-change']]);
+});

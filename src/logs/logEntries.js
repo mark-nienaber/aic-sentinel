@@ -204,7 +204,8 @@ function isOwnLogRequest(raw) {
   const payload = raw?.payload;
   if (!payload || payload.eventName !== 'LOG-ACCESS-OUTCOME') return false;
   const header = payload.http?.request?.headers?.['user-agent'];
-  return isOwnUserAgent(Array.isArray(header) ? header[0] : header, raw.timestamp);
+  return isOwnUserAgent(Array.isArray(header) ? header[0] : header, raw.timestamp,
+    payload._id || `${raw.timestamp}|${payload.transactionId}`);
 }
 
 module.exports = { normalizeLogEntry, createNoiseFilter, traceIdOf, principalOf };
