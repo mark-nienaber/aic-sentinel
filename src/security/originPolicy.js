@@ -1,21 +1,12 @@
 const dns = require('node:dns/promises');
 const net = require('node:net');
 
-const FORGEBLOCKS_SUFFIXES = ['.forgeblocks.com', '.id.forgerock.io'];
+const DEFAULT_TENANT_SUFFIXES = ['.forgeblocks.com', '.id.forgerock.io'];
 
-function isApprovedHostname(hostname, approvedCustomDomains = []) {
-  const host = hostname.toLowerCase();
-  if (FORGEBLOCKS_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length)) {
-    return true;
-  }
-
-  return approvedCustomDomains.some((domain) => {
-    try {
-      return new URL(domain).hostname.toLowerCase() === host;
-    } catch {
-      return String(domain).toLowerCase() === host;
-    }
-  });
+/** True for hostnames under the domains AIC issues to tenants by default. */
+function isDefaultTenantHostname(hostname) {
+  const host = String(hostname).toLowerCase();
+  return DEFAULT_TENANT_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
 }
 
 function isPublicIpv4(address) {
@@ -90,7 +81,18 @@ function pinnedLookup(records) {
   };
 }
 
-async function validateAicOrigin(origin, { lookup = dns.lookup, approvedCustomDomains = [] } = {}) {
+/**
+ * Validate a tenant origin and pin its DNS answer.
+ *
+ * Default tenant domains are always acceptable. Any other hostname is accepted
+ * only with `allowCustomDomain`, which callers set when the person using
+ * Sentinel has explicitly approved that domain.
+ *
+ * Resolves to { origin, hostname, port, isCustomDomain, lookup }, where `lookup`
+ * answers only with the addresses checked here. Throws an Error whose message
+ * is fit to show to the user.
+ */
+async function validateAicOrigin(origin, { lookup = dns.lookup, allowCustomDomain = false } = {}) {
   let url;
   try {
     url = new URL(origin);
@@ -101,17 +103,17 @@ async function validateAicOrigin(origin, { lookup = dns.lookup, approvedCustomDo
   if (url.protocol !== 'https:' || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) {
     throw new Error('Tenant origin must be an HTTPS origin without a path, query, or fragment');
   }
-  if (net.isIP(url.hostname) || !isApprovedHostname(url.hostname, approvedCustomDomains)) {
+  if (url.username || url.password) {
+    throw new Error('Tenant origin must not contain credentials');
+  }
+  if (net.isIP(url.hostname) || url.hostname.startsWith('[')) {
     throw new Error('Tenant hostname is not approved');
   }
 
-  const isCustomDomain = approvedCustomDomains.some((domain) => {
-    try {
-      return new URL(domain).hostname.toLowerCase() === url.hostname.toLowerCase();
-    } catch {
-      return String(domain).toLowerCase() === url.hostname.toLowerCase();
-    }
-  });
+  const isCustomDomain = !isDefaultTenantHostname(url.hostname);
+  if (isCustomDomain && !allowCustomDomain) {
+    throw new Error('Custom tenant domain requires explicit local approval');
+  }
   if (url.port && url.port !== '443' && !isCustomDomain) {
     throw new Error('ForgeBlocks tenant origins must use port 443');
   }
@@ -126,8 +128,9 @@ async function validateAicOrigin(origin, { lookup = dns.lookup, approvedCustomDo
     origin: `https://${url.hostname}${normalizedPort}`,
     hostname: url.hostname,
     port: url.port || '443',
+    isCustomDomain,
     lookup: pinnedLookup(records)
   };
 }
 
-module.exports = { validateAicOrigin, isApprovedHostname, isPublicIp, pinnedLookup };
+module.exports = { validateAicOrigin, isDefaultTenantHostname, isPublicIp };

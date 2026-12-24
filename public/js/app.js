@@ -530,25 +530,10 @@ document.addEventListener('alpine:init', () => {
       }
 
       if (data.result) {
-        const processed = data.result.map(log => this._processLog(log));
-        this.appendLogs(processed);
+        // The server returns display rows, the same shape the live tail sends.
+        this.appendLogs(data.result);
       }
       this.historyNextCookie = data.pagedResultsCookie || null;
-    },
-
-    _processLog(raw) {
-      const payload = raw.payload || raw;
-      const p = typeof payload === 'string' ? { message: payload } : payload;
-      return {
-        timestamp: raw.timestamp || p.timestamp || '',
-        source: raw.source || '',
-        type: raw.type || '',
-        level: p.level || p.severity || '',
-        logger: p.logger || p.eventName || p.component || p.topic || raw.type || '',
-        transactionId: p.transactionId || (p.trackingIds && p.trackingIds[0]) || '',
-        message: extractMessage(p),
-        payload: p
-      };
     },
 
     resumeTailing() {
@@ -631,6 +616,16 @@ document.addEventListener('alpine:init', () => {
       return lines.join('\n');
     },
 
+    // Follow one request end to end. AIC numbers each event of a request
+    // (id/0, id/1, ...), so trace on the shared part, and prime the history
+    // search with it so older events are one click away.
+    traceTransaction(log) {
+      const id = log.traceId || log.transactionId;
+      if (!id) return;
+      this.transactionIdFilter = id;
+      this.historyTxnId = id;
+    },
+
     // Custom noise management
     muteLogger(loggerName) {
       if (!loggerName || this.customNoiseLoggers.includes(loggerName)) return;
@@ -669,7 +664,6 @@ document.addEventListener('alpine:init', () => {
     formatTime,
     formatSource,
     syntaxHighlight,
-    extractMessage,
     toDatetimeLocal,
     datetimeLocalToISO
   }));

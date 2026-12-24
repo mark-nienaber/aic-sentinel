@@ -43,3 +43,30 @@ test('rejects private, mapped, and reserved IPv6 DNS answers', async () => {
     }), new RegExp('public IP'));
   }
 });
+
+test('a custom domain is rejected until it is explicitly allowed', async () => {
+  await assert.rejects(
+    () => validateAicOrigin('https://logs.example.com', { lookup: publicLookup }),
+    /requires explicit local approval/
+  );
+
+  const result = await validateAicOrigin('https://logs.example.com:8443', { lookup: publicLookup, allowCustomDomain: true });
+  assert.equal(result.origin, 'https://logs.example.com:8443');
+  assert.equal(result.isCustomDomain, true);
+});
+
+test('allowing custom domains does not relax the public-address or HTTPS rules', async () => {
+  await assert.rejects(() => validateAicOrigin('http://logs.example.com', { lookup: publicLookup, allowCustomDomain: true }));
+  await assert.rejects(() => validateAicOrigin('https://10.0.0.1', { lookup: publicLookup, allowCustomDomain: true }));
+  await assert.rejects(() => validateAicOrigin('https://[::1]', { lookup: publicLookup, allowCustomDomain: true }));
+  await assert.rejects(() => validateAicOrigin('https://user:pass@logs.example.com', { lookup: publicLookup, allowCustomDomain: true }));
+  await assert.rejects(() => validateAicOrigin('https://logs.example.com', {
+    lookup: async () => [{ address: '192.168.1.5', family: 4 }],
+    allowCustomDomain: true
+  }), /public IP/);
+});
+
+test('default tenant domains report that they are not custom', async () => {
+  const result = await validateAicOrigin('https://tenant.id.forgerock.io', { lookup: publicLookup });
+  assert.equal(result.isCustomDomain, false);
+});

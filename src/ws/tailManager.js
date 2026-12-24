@@ -1,343 +1,277 @@
-const LogClient = require('../api/logClient');
 const RateLimiter = require('../api/rateLimiter');
-const noiseData = require('../data/categories.json');
+const { normalizeLogEntry, createNoiseFilter } = require('../logs/logEntries');
 
+const OPEN = 1;
+const DEFAULT_SOURCES = ['am-everything', 'idm-everything'];
+const DEFAULT_POLL_SECONDS = 10;
+const MIN_POLL_SECONDS = 2;
+const MAX_POLL_SECONDS = 300;
+const CREDENTIAL_FIELDS = ['apiKey', 'apiSecret', 'origin', 'customHeaders'];
+
+function pollMilliseconds(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value <= 0) return DEFAULT_POLL_SECONDS * 1000;
+  return Math.min(Math.max(value, MIN_POLL_SECONDS), MAX_POLL_SECONDS) * 1000;
+}
+
+function sourceList(sources) {
+  const valid = Array.isArray(sources)
+    ? sources.filter((source) => typeof source === 'string' && /^[a-z0-9-]+$/i.test(source))
+    : [];
+  return (valid.length > 0 ? valid : DEFAULT_SOURCES).join(',');
+}
+
+/**
+ * One live tail over one WebSocket.
+ *
+ * Browser -> server messages:
+ *   { type: 'connect', tenantId }                         -> 'connected' | 'error'
+ *   { type: 'start_tail', sources?, pollFrequency?, enabledNoiseCategories? }
+ *   { type: 'update_filters', enabledNoiseCategories }
+ *   { type: 'stop_tail' }
+ * Server -> browser messages:
+ *   { type: 'connected', tenantId }
+ *   { type: 'logs', logs, rateLimit, resultCount, pollStats }
+ *   { type: 'error', error }
+ *
+ * `openClient(tenantId)` resolves a LogClient. The manager owns every client it
+ * is given: it keeps one across stop/start and destroys it when replaced or
+ * when the socket closes.
+ */
 class TailManager {
-  constructor(ws, { createTenantClient } = {}) {
+  constructor(ws, { openClient, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     this.ws = ws;
-    this.createTenantClient = createTenantClient;
-    this.logClient = null;
+    this._openClient = openClient;
+    this._setTimer = setTimer;
+    this._clearTimer = clearTimer;
+
+    this._client = null;
     this._connectGeneration = 0;
-    this.rateLimiter = new RateLimiter();
-    this.polling = false;
-    this.cookie = null;
-    this.pollFrequency = 10000;
-    this._noiseSet = new Set();
-    this._noisePrefixes = [];
+    this._rateLimiter = new RateLimiter();
+    this._isNoise = createNoiseFilter([]);
+    this._polling = false;
+    this._pollRun = 0;
     this._pollTimer = null;
     this._abortController = null;
+    this._cookie = null;
+    this._lastEntryKey = null;
+    this._sources = sourceList();
+    this._pollFrequency = DEFAULT_POLL_SECONDS * 1000;
     this._stats = { pollCount: 0, consecutiveEmpties: 0, errors: 0, lastDurationMs: 0, totalDurationMs: 0 };
 
-    // Index categories for quick lookup
-    this._categoryMap = new Map();
-    for (const cat of (noiseData.noiseCategories || [])) {
-      this._categoryMap.set(cat.id, cat);
-    }
-
     ws.on('message', (raw) => {
+      let msg;
       try {
-        const msg = JSON.parse(raw);
-        if (!msg || Array.isArray(msg) || typeof msg !== 'object') {
-          this._send({ type: 'error', error: 'Invalid message format' });
-          return;
-        }
-        void this.handleMessage(msg).catch(() => {
-          this._send({ type: 'error', error: 'Invalid message format' });
-        });
+        msg = JSON.parse(raw);
       } catch {
-        this._send({ type: 'error', error: 'Invalid message format' });
+        msg = null;
       }
+      if (!msg || Array.isArray(msg) || typeof msg !== 'object') {
+        this._send({ type: 'error', error: 'Invalid message format' });
+        return;
+      }
+      this.handleMessage(msg).catch(() => {
+        this._send({ type: 'error', error: 'Invalid message format' });
+      });
     });
 
-    ws.on('close', () => this.stop());
-    ws.on('error', () => this.stop());
-  }
-
-  _buildNoiseSet(enabledCategoryIds) {
-    const set = new Set();
-    const prefixes = [];
-    for (const id of enabledCategoryIds) {
-      const cat = this._categoryMap.get(id);
-      if (!cat) continue;
-      for (const logger of (cat.loggers || [])) {
-        set.add(logger);
-      }
-      if (cat.prefixes) {
-        prefixes.push(...cat.prefixes);
-      }
-    }
-    this._noiseSet = set;
-    this._noisePrefixes = prefixes;
-  }
-
-  _isNoise(logger) {
-    if (this._noiseSet.has(logger)) return true;
-    for (const prefix of this._noisePrefixes) {
-      if (logger.startsWith(prefix)) return true;
-    }
-    return false;
+    ws.on('close', () => this.close());
+    ws.on('error', () => this.close());
   }
 
   async handleMessage(msg) {
     switch (msg.type) {
-      case 'connect': {
-        if (['apiKey', 'apiSecret', 'origin', 'customHeaders'].some((field) => Object.hasOwn(msg, field))) {
-          this._send({ type: 'error', error: 'Browser credentials are not accepted; select a saved tenant' });
-          break;
-        }
-        if (typeof msg.tenantId !== 'string' || !msg.tenantId.trim()) {
-          this._send({ type: 'error', error: 'A saved tenant is required' });
-          break;
-        }
-        if (typeof this.createTenantClient !== 'function') {
-          this._send({ type: 'error', error: 'Tenant connection service unavailable' });
-          break;
-        }
-
-        const generation = ++this._connectGeneration;
-        try {
-          const client = await this.createTenantClient({ tenantId: msg.tenantId });
-          if (generation !== this._connectGeneration || this.ws.readyState !== 1) {
-            client?.destroy?.();
-            break;
-          }
-          if (this.logClient?.destroy) this.logClient.destroy();
-          this.logClient = client;
-          this._send({ type: 'connected', tenantId: msg.tenantId });
-        } catch (error) {
-          if (generation === this._connectGeneration && this.ws.readyState === 1) {
-            this._send({ type: 'error', error: error.message || 'Connection failed' });
-          }
-        }
+      case 'connect':
+        await this._connect(msg);
         break;
-      }
 
       case 'start_tail':
-        if (msg.enabledNoiseCategories) {
-          this._buildNoiseSet(msg.enabledNoiseCategories);
+        if (!this._client) {
+          this._send({ type: 'error', error: 'Not connected' });
+          break;
         }
-        this.pollFrequency = (msg.pollFrequency || 10) * 1000;
-        this.cookie = null;
-        this.sources = (msg.sources || ['am-everything', 'idm-everything']).join(',');
-        this.start();
+        if (msg.enabledNoiseCategories) this._isNoise = createNoiseFilter(msg.enabledNoiseCategories);
+        this._pollFrequency = pollMilliseconds(msg.pollFrequency);
+        this._sources = sourceList(msg.sources);
+        this._cookie = null;
+        this._lastEntryKey = null;
+        this._startPolling();
         break;
 
       case 'stop_tail':
-        this.stop();
+        this._stopPolling();
         break;
 
       case 'update_filters':
-        if (msg.enabledNoiseCategories) {
-          this._buildNoiseSet(msg.enabledNoiseCategories);
-        }
+        if (msg.enabledNoiseCategories) this._isNoise = createNoiseFilter(msg.enabledNoiseCategories);
         break;
+
+      default:
+        this._send({ type: 'error', error: 'Unknown message type' });
     }
   }
 
-  start() {
-    if (!this.logClient) {
-      this._send({ type: 'error', error: 'Not connected' });
+  /** Stop everything and release the tenant client. Safe to call repeatedly. */
+  close() {
+    this._connectGeneration++;
+    this._stopPolling();
+    this._releaseClient();
+  }
+
+  async _connect(msg) {
+    if (CREDENTIAL_FIELDS.some((field) => Object.hasOwn(msg, field))) {
+      this._send({ type: 'error', error: 'Browser credentials are not accepted; select a saved tenant' });
       return;
     }
-    this.polling = true;
-    this.poll();
+    if (typeof msg.tenantId !== 'string' || !msg.tenantId.trim()) {
+      this._send({ type: 'error', error: 'A saved tenant is required' });
+      return;
+    }
+    if (typeof this._openClient !== 'function') {
+      this._send({ type: 'error', error: 'Tenant connection service unavailable' });
+      return;
+    }
+
+    // Only the most recent connect may win, whatever order they complete in.
+    const generation = ++this._connectGeneration;
+    const isCurrent = () => generation === this._connectGeneration && this.ws.readyState === OPEN;
+
+    let client;
+    try {
+      client = await this._openClient(msg.tenantId);
+    } catch (error) {
+      if (isCurrent()) this._send({ type: 'error', error: error.message || 'Connection failed' });
+      return;
+    }
+
+    if (!isCurrent()) {
+      client?.destroy?.();
+      return;
+    }
+
+    this._stopPolling();
+    this._releaseClient();
+    this._client = client;
+    this._send({ type: 'connected', tenantId: msg.tenantId });
   }
 
-  stop() {
-    this.polling = false;
+  _releaseClient() {
+    this._client?.destroy?.();
+    this._client = null;
+  }
+
+  _startPolling() {
+    this._stopPolling();
+    this._polling = true;
+    void this._poll(++this._pollRun);
+  }
+
+  _stopPolling() {
+    this._polling = false;
+    this._pollRun++;
     if (this._pollTimer) {
-      clearTimeout(this._pollTimer);
+      this._clearTimer(this._pollTimer);
       this._pollTimer = null;
     }
-    // Abort any in-flight HTTP request
     if (this._abortController) {
       this._abortController.abort();
       this._abortController = null;
     }
-    // Clean up HTTP agent / connections
-    if (this.logClient?.destroy) {
-      this.logClient.destroy();
-    }
   }
 
-  async poll() {
-    this._pollTimer = null;
-    if (!this.polling || this.ws.readyState !== 1) return;
+  _schedule(run, delayMs) {
+    this._pollTimer = this._setTimer(() => {
+      this._pollTimer = null;
+      void this._poll(run);
+    }, delayMs);
+  }
+
+  async _poll(run) {
+    const isCurrent = () => this._polling && run === this._pollRun;
+    if (!isCurrent() || this.ws.readyState !== OPEN) return;
+
+    const abortController = new AbortController();
+    this._abortController = abortController;
+    let delayMs = null;
 
     try {
-      this._abortController = new AbortController();
-      const result = await this.logClient.tail(this.sources, this.cookie, this._abortController.signal);
-      this._abortController = null;
-      this.rateLimiter.update(result.rateLimit);
-      this._stats.pollCount++;
-      this._stats.lastDurationMs = result.durationMs || 0;
-      this._stats.totalDurationMs += result.durationMs || 0;
+      const result = await this._client.tail(this._sources, this._cookie, abortController.signal);
+      if (!isCurrent()) return;
 
-      if (result.data.pagedResultsCookie) {
-        this.cookie = result.data.pagedResultsCookie;
-      }
+      this._rateLimiter.update(result.rateLimit || {});
+      const data = result.data || {};
+      if (data.pagedResultsCookie) this._cookie = data.pagedResultsCookie;
 
-      const logs = this._processLogs(result.data.result || []);
-
-      if (logs.length === 0 && (result.data.resultCount || 0) === 0) {
-        this._stats.consecutiveEmpties++;
-      } else {
-        this._stats.consecutiveEmpties = 0;
-      }
+      const entries = this._newEntries(data.result);
+      const logs = this._rows(entries);
+      const stats = this._stats;
+      stats.pollCount++;
+      stats.lastDurationMs = result.durationMs || 0;
+      stats.totalDurationMs += stats.lastDurationMs;
+      // Empty means the tenant had nothing new, not that everything was filtered as noise.
+      const isEmpty = entries.length === 0;
+      stats.consecutiveEmpties = isEmpty ? stats.consecutiveEmpties + 1 : 0;
 
       this._send({
         type: 'logs',
         logs,
-        rateLimit: this.rateLimiter.getStatus(),
-        resultCount: result.data.resultCount,
+        rateLimit: this._rateLimiter.getStatus(),
+        resultCount: data.resultCount,
         pollStats: {
-          pollCount: this._stats.pollCount,
-          durationMs: this._stats.lastDurationMs,
-          avgDurationMs: Math.round(this._stats.totalDurationMs / this._stats.pollCount),
-          consecutiveEmpties: this._stats.consecutiveEmpties,
-          errors: this._stats.errors,
+          pollCount: stats.pollCount,
+          durationMs: stats.lastDurationMs,
+          avgDurationMs: Math.round(stats.totalDurationMs / stats.pollCount),
+          consecutiveEmpties: stats.consecutiveEmpties,
+          errors: stats.errors
         }
       });
-
-    } catch (e) {
-      // Don't report errors for aborted requests (normal on stop/disconnect)
-      if (e.error === 'aborted' || !this.polling) return;
+    } catch (error) {
+      // An abort, or anything that lands after a stop, is not worth reporting.
+      if (!isCurrent() || error?.kind === 'aborted') return;
       this._stats.errors++;
 
-      // Handle 429 rate limiting with explicit backoff
-      if (e.statusCode === 429) {
-        const backoff = (e.retryAfter || 60) * 1000;
-        this.rateLimiter.update(e.rateLimit || {});
-        try { this._send({ type: 'error', error: `Rate limited — retrying in ${e.retryAfter || 60}s` }); } catch {}
-        if (this.polling) {
-          this._pollTimer = setTimeout(() => this.poll(), backoff);
-        }
-        return;
+      if (error?.kind === 'rate_limited') {
+        const retryAfter = error.retryAfter || 60;
+        this._rateLimiter.update(error.rateLimit || {});
+        this._send({ type: 'error', error: `Rate limited — retrying in ${retryAfter}s` });
+        delayMs = retryAfter * 1000;
+      } else {
+        this._send({ type: 'error', error: error?.message || 'Unknown error' });
       }
-
-      const errMsg = e.data ? `API error ${e.statusCode}: ${JSON.stringify(e.data)}` : (e.error || 'Unknown error');
-      try { this._send({ type: 'error', error: errMsg }); } catch {}
     } finally {
-      // Self-healing: always schedule the next poll unless stopped
-      if (this.polling && !this._pollTimer) {
-        const delay = this.rateLimiter.getDelay(this.pollFrequency);
-        this._pollTimer = setTimeout(() => this.poll(), delay);
+      if (this._abortController === abortController) this._abortController = null;
+      // Self-healing: whatever happened, keep polling until told to stop.
+      if (isCurrent()) {
+        this._schedule(run, delayMs ?? this._rateLimiter.getDelay(this._pollFrequency));
       }
     }
   }
 
-  _processLogs(rawLogs) {
-    const processed = [];
-    const hasNoise = this._noiseSet.size > 0 || this._noisePrefixes.length > 0;
-
-    for (const raw of rawLogs) {
-      const payload = raw.payload;
-      if (!payload) continue;
-
-      // Handle both JSON and plaintext payloads
-      const p = typeof payload === 'string' ? { message: payload } : payload;
-
-      // Apply noise filter (Set lookup O(1) + prefix matching)
-      if (hasNoise && p.logger && this._isNoise(p.logger)) {
-        continue;
-      }
-      if (hasNoise && raw.type === 'text/plain' && this._noiseSet.has('text/plain')) {
-        continue;
-      }
-
-      processed.push({
-        timestamp: raw.timestamp || p.timestamp || '',
-        source: raw.source || '',
-        type: raw.type || '',
-        level: p.level || p.severity || '',
-        logger: p.logger || p.eventName || p.component || p.topic || raw.type || '',
-        transactionId: p.transactionId || p.trackingIds?.[0] || '',
-        message: this._extractMessage(p),
-        payload: p
-      });
-    }
-    return processed;
+  /**
+   * AIC's tail resumes from the last entry it returned, inclusive, so each
+   * page can begin with the entry that ended the previous one. Drop that one
+   * repeat so the browser never shows the same event twice.
+   */
+  _newEntries(rawEntries) {
+    const entries = Array.isArray(rawEntries) ? rawEntries : [];
+    if (entries.length === 0) return entries;
+    const repeated = this._lastEntryKey !== null && JSON.stringify(entries[0]) === this._lastEntryKey;
+    this._lastEntryKey = JSON.stringify(entries[entries.length - 1]);
+    return repeated ? entries.slice(1) : entries;
   }
 
-  _extractMessage(payload) {
-    if (typeof payload === 'string') return payload.substring(0, 500);
-    if (payload.message && !payload.entries && !payload.http) {
-      return String(payload.message).substring(0, 500);
+  _rows(rawEntries) {
+    const rows = [];
+    for (const raw of rawEntries) {
+      if (this._isNoise(raw)) continue;
+      const row = normalizeLogEntry(raw);
+      if (row) rows.push(row);
     }
-
-    const parts = [];
-
-    // Event name (e.g. AM-NODE-LOGIN-COMPLETED, AM-ACCESS-OUTCOME)
-    if (payload.eventName) parts.push(payload.eventName);
-
-    // Result / status - show early so failures are immediately visible
-    if (payload.result) parts.push(payload.result);
-
-    // Principal / who - clean up LDAP DNs to just the username
-    const principal = payload.principal || payload.userId || payload.runAs;
-    if (principal) {
-      const who = Array.isArray(principal) ? principal[0] : principal;
-      if (who) parts.push(this._cleanPrincipal(who));
-    }
-
-    // Component context (OAuth, SAML2, Session, ID Repo, etc.)
-    if (payload.component) parts.push(payload.component);
-
-    // Realm
-    if (payload.realm && payload.realm !== '/') {
-      parts.push(payload.realm);
-    }
-
-    // Authentication entries (journey nodes, tree info)
-    if (payload.entries && Array.isArray(payload.entries) && payload.entries.length > 0) {
-      const entry = payload.entries[0];
-      if (entry.info) {
-        const i = entry.info;
-        const nodeParts = [];
-        if (i.treeName) nodeParts.push(i.treeName);
-        if (i.displayName) nodeParts.push(i.displayName);
-        else if (i.nodeType) nodeParts.push(i.nodeType);
-        if (i.nodeOutcome) nodeParts.push('-> ' + i.nodeOutcome);
-        if (i.authLevel && i.authLevel !== '0') nodeParts.push('level=' + i.authLevel);
-        if (nodeParts.length > 0) parts.push(nodeParts.join(' > '));
-      }
-    }
-
-    // HTTP access logs
-    if (payload.http && payload.http.request) {
-      const req = payload.http.request;
-      const httpMsg = (req.method || '') + ' ' + (req.path || '');
-      parts.push(httpMsg);
-      if (payload.response) {
-        if (payload.response.statusCode) {
-          parts.push('-> ' + payload.response.statusCode);
-        } else if (payload.response.status) {
-          parts.push('-> ' + payload.response.status);
-        }
-      }
-    }
-
-    // IDM activity/sync - operation + object + details
-    if (payload.operation) parts.push(payload.operation);
-    if (payload.objectId) parts.push(payload.objectId);
-    if (payload.status && typeof payload.status === 'string') parts.push(payload.status);
-    if (payload.passwordChanged) parts.push('passwordChanged');
-    if (payload.changedFields && Array.isArray(payload.changedFields) && payload.changedFields.length > 0) {
-      parts.push('[' + payload.changedFields.slice(0, 5).join(', ') +
-        (payload.changedFields.length > 5 ? ', ...' : '') + ']');
-    }
-
-    // Fallback to message if we have it as supplement
-    if (parts.length === 0 && payload.message) {
-      return String(payload.message).substring(0, 500);
-    }
-
-    return parts.join(' | ').substring(0, 500);
-  }
-
-  _cleanPrincipal(dn) {
-    if (!dn) return dn;
-    // Extract username from LDAP DN format: id=mark.nienaber,ou=user,dc=openam,...
-    const idMatch = dn.match(/^id=([^,]+),/);
-    if (idMatch) return idMatch[1];
-    // Extract uid from uid=mark.nienaber,ou=...
-    const uidMatch = dn.match(/^uid=([^,]+),/);
-    if (uidMatch) return uidMatch[1];
-    return dn;
+    return rows;
   }
 
   _send(data) {
-    if (this.ws.readyState !== 1) return false;
+    if (this.ws.readyState !== OPEN) return false;
     try {
       this.ws.send(JSON.stringify(data));
       return true;

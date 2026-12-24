@@ -1,10 +1,11 @@
 const express = require('express');
-const { createTenantClient } = require('../services/tenantClient');
-const { validateAicOrigin } = require('../security/originPolicy');
+const { normalizeLogEntry } = require('../logs/logEntries');
+const sources = require('../data/sources.json');
+const categories = require('../data/categories.json');
 
 const FORBIDDEN_CREDENTIAL_FIELDS = ['apiSecret', 'apiKey', 'origin', 'customHeaders'];
 
-function createRouter({ tenantRegistry, credentialStore, validateOrigin = validateAicOrigin }) {
+function createRouter({ savedTenants }) {
   const router = express.Router();
 
   router.get('/config', (_req, res) => {
@@ -14,25 +15,30 @@ function createRouter({ tenantRegistry, credentialStore, validateOrigin = valida
     });
   });
 
-  router.get('/sources', (_req, res) => res.json(require('../data/sources.json')));
-  router.get('/categories', (_req, res) => res.json(require('../data/categories.json')));
+  router.get('/sources', (_req, res) => res.json(sources));
+  router.get('/categories', (_req, res) => res.json(categories));
 
+  // Responds with the tenant's paging fields and `result` as display rows
+  // (see normalizeLogEntry), the same rows the live tail sends.
   router.post('/logs/search', async (req, res) => {
-    if (FORBIDDEN_CREDENTIAL_FIELDS.some((field) => Object.hasOwn(req.body || {}, field))) {
+    const body = req.body || {};
+    if (FORBIDDEN_CREDENTIAL_FIELDS.some((field) => Object.hasOwn(body, field))) {
       return res.status(400).json({ error: 'Browser credentials and custom headers are not accepted' });
     }
 
-    const { tenantId, source, beginTime, endTime, transactionId, queryFilter, cookie } = req.body || {};
+    const { tenantId, source, beginTime, endTime, transactionId, queryFilter, cookie } = body;
     if (!tenantId) return res.status(400).json({ error: 'Missing tenantId' });
+    if (!source) return res.status(400).json({ error: 'Missing source' });
 
     let client;
     try {
-      client = await createTenantClient({ tenantId, tenantRegistry, credentialStore, validateOrigin });
-      const result = await client.query({ source, beginTime, endTime, transactionId, queryFilter, cookie });
-      res.json(result.data);
+      client = await savedTenants.openClient(tenantId);
+      const response = await client.query({ source, beginTime, endTime, transactionId, queryFilter, cookie });
+      const data = response.data || {};
+      const rows = Array.isArray(data.result) ? data.result.map(normalizeLogEntry).filter(Boolean) : [];
+      res.json({ ...data, result: rows });
     } catch (error) {
-      const message = error.data ? `API error ${error.statusCode}: ${JSON.stringify(error.data)}` : (error.error || error.message || 'Search failed');
-      res.status(400).json({ error: message });
+      res.status(400).json({ error: error.message || 'Search failed' });
     } finally {
       client?.destroy();
     }

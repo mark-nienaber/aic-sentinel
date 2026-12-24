@@ -161,12 +161,14 @@ Every successful connection is saved automatically.
 
 ### Transaction Tracing
 
-A transaction ID ties together the log entries produced by one request, across AM and IDM.
+A transaction ID ties together the log entries produced by one request, across AM and IDM. Advanced Identity Cloud numbers each event of a request (`<id>/0`, `<id>/1`, and so on), so Sentinel traces on the part they share rather than on one event's exact ID.
 
 1. Hover a transaction ID in the log list and it turns into an orange **Trace** badge
-2. Click the badge to filter everything to that transaction
-3. The Transaction ID input is highlighted while the filter is active
+2. Click the badge to filter everything to that request
+3. The Transaction ID input is highlighted while the filter is active, and the same ID is filled into the Historical Search panel so older events are one search away
 4. Click the **×** on the input to clear it
+
+A historical search by transaction ID accepts the ID with or without its event number. It also finds large entries that the tenant split into plaintext, which a plain transaction ID lookup misses.
 
 This is useful for following an authentication flow, an OAuth token exchange, or an IDM sync operation that spans many entries.
 
@@ -175,7 +177,7 @@ This is useful for following an authentication flow, an OAuth token exchange, or
 Click the clock icon to open the panel.
 
 1. Pick a quick range (15 minutes, 1 hour, and so on) or set a custom start and end time
-2. Optionally add a transaction ID or a query filter
+2. Optionally add a transaction ID or a query filter. One search covers at most 24 hours, which is the limit of the tenant API (logs are kept for 30 days).
 3. Click **Search**
 4. Click **Load More Results** to page through the results. The API returns up to 1000 entries per page.
 5. A banner and an amber **Historical** indicator in the status bar show that live tailing is paused. Click **Resume Live Tailing** to go back.
@@ -259,7 +261,7 @@ Noise category choices and muted loggers are remembered in your browser's local 
 npm run test:unit
 ```
 
-These use Node's built in test runner and run offline. The keychain and the tenant network calls are replaced with fakes. They cover the origin and DNS policy, the local only request checks, the tenant registry, the credential store (including the in memory fallback), the connection routes, the WebSocket tail manager, and the frontend asset and CSP checks.
+These use Node's built in test runner and run offline. The keychain and the tenant network calls are replaced with fakes. They cover the origin and DNS policy, the local only request checks, the tenant registry, the credential store (including the in memory fallback), the saved tenant lifecycle (onboard, forget, open a client), the log API client and its error kinds (against a local stand-in tenant), log row normalization, trace IDs and noise filtering, the HTTP routes, the WebSocket tail manager, and the frontend asset and CSP checks.
 
 ### Rebuilding the stylesheet
 
@@ -293,12 +295,13 @@ aic-sentinel/
 │   ├── credentials/
 │   │   └── credentialStore.js # OS keychain wrapper with in memory fallback
 │   ├── tenants/
+│   │   ├── savedTenants.js    # Saved tenant lifecycle: onboard, forget, open a client
 │   │   └── tenantRegistry.js  # Tenant profiles in tenants.json (no secrets)
+│   ├── logs/
+│   │   └── logEntries.js      # Raw log entry to display row, trace IDs, noise filter
 │   ├── security/
 │   │   ├── localOrigin.js     # Loopback and Origin checks, CSP header
 │   │   └── originPolicy.js    # Tenant hostname, port, and DNS validation
-│   ├── services/
-│   │   └── tenantClient.js    # Builds a log client from a saved tenant ID
 │   ├── ws/
 │   │   └── tailManager.js     # Per client WebSocket polling
 │   ├── routes/

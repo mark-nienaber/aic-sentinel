@@ -9,8 +9,7 @@ const logRoutes = require('./src/routes/logs');
 const TailManager = require('./src/ws/tailManager');
 const CredentialStore = require('./src/credentials/credentialStore');
 const TenantRegistry = require('./src/tenants/tenantRegistry');
-const { validateAicOrigin } = require('./src/security/originPolicy');
-const { createTenantClient } = require('./src/services/tenantClient');
+const SavedTenants = require('./src/tenants/savedTenants');
 const {
   LOCAL_HOST,
   isAllowedOrigin,
@@ -22,11 +21,10 @@ const {
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
-const dependencies = {
+const savedTenants = new SavedTenants({
   tenantRegistry: new TenantRegistry(),
-  credentialStore: new CredentialStore(),
-  validateOrigin: validateAicOrigin
-};
+  credentialStore: new CredentialStore()
+});
 
 app.use(express.json());
 app.use((req, res, next) => {
@@ -35,13 +33,11 @@ app.use((req, res, next) => {
 });
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.use('/api', requireLocalOrigin, connectionRoutes.createRouter(dependencies));
-app.use('/api', requireLocalOrigin, logRoutes.createRouter(dependencies));
+app.use('/api', requireLocalOrigin, connectionRoutes.createRouter({ savedTenants }));
+app.use('/api', requireLocalOrigin, logRoutes.createRouter({ savedTenants }));
 
 wss.on('connection', (ws) => {
-  new TailManager(ws, {
-    createTenantClient: ({ tenantId }) => createTenantClient({ tenantId, ...dependencies })
-  });
+  new TailManager(ws, { openClient: (tenantId) => savedTenants.openClient(tenantId) });
 });
 
 server.on('upgrade', (req, socket, head) => {

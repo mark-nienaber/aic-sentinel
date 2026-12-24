@@ -868,64 +868,9 @@ async function group5_noiseFilters() {
 async function group6_messageExtraction() {
   group('Group 6: Message Extraction & Log Processing');
 
-  // Re-implement _extractMessage to test it in isolation (mirrors tailManager.js)
-  function cleanPrincipal(dn) {
-    if (!dn) return dn;
-    const idMatch = dn.match(/^id=([^,]+),/);
-    if (idMatch) return idMatch[1];
-    const uidMatch = dn.match(/^uid=([^,]+),/);
-    if (uidMatch) return uidMatch[1];
-    return dn;
-  }
-
-  function extractMessage(payload) {
-    if (typeof payload === 'string') return payload.substring(0, 500);
-    if (payload.message && !payload.entries && !payload.http) {
-      return String(payload.message).substring(0, 500);
-    }
-
-    const parts = [];
-    if (payload.eventName) parts.push(payload.eventName);
-    if (payload.result) parts.push(payload.result);
-    const principal = payload.principal || payload.userId || payload.runAs;
-    if (principal) {
-      const who = Array.isArray(principal) ? principal[0] : principal;
-      if (who) parts.push(cleanPrincipal(who));
-    }
-    if (payload.component) parts.push(payload.component);
-    if (payload.realm && payload.realm !== '/') parts.push(payload.realm);
-    if (payload.entries && Array.isArray(payload.entries) && payload.entries.length > 0) {
-      const entry = payload.entries[0];
-      if (entry.info) {
-        const i = entry.info;
-        const nodeParts = [];
-        if (i.treeName) nodeParts.push(i.treeName);
-        if (i.displayName) nodeParts.push(i.displayName);
-        else if (i.nodeType) nodeParts.push(i.nodeType);
-        if (i.nodeOutcome) nodeParts.push('-> ' + i.nodeOutcome);
-        if (i.authLevel && i.authLevel !== '0') nodeParts.push('level=' + i.authLevel);
-        if (nodeParts.length > 0) parts.push(nodeParts.join(' > '));
-      }
-    }
-    if (payload.http && payload.http.request) {
-      const req = payload.http.request;
-      parts.push((req.method || '') + ' ' + (req.path || ''));
-      if (payload.response) {
-        if (payload.response.statusCode) parts.push('-> ' + payload.response.statusCode);
-        else if (payload.response.status) parts.push('-> ' + payload.response.status);
-      }
-    }
-    if (payload.operation) parts.push(payload.operation);
-    if (payload.objectId) parts.push(payload.objectId);
-    if (payload.status && typeof payload.status === 'string') parts.push(payload.status);
-    if (payload.passwordChanged) parts.push('passwordChanged');
-    if (payload.changedFields && Array.isArray(payload.changedFields) && payload.changedFields.length > 0) {
-      parts.push('[' + payload.changedFields.slice(0, 5).join(', ') +
-        (payload.changedFields.length > 5 ? ', ...' : '') + ']');
-    }
-    if (parts.length === 0 && payload.message) return String(payload.message).substring(0, 500);
-    return parts.join(' | ').substring(0, 500);
-  }
+  // Exercise the shipped module, not a copy of it.
+  const { normalizeLogEntry } = require('../src/logs/logEntries');
+  const extractMessage = (payload) => normalizeLogEntry({ payload }).message;
 
   await test('extractMessage: AM auth event payload', () => {
     const msg = extractMessage({
@@ -1075,12 +1020,14 @@ async function group6_messageExtraction() {
     const res = await monitoringQuery('am-everything', begin, now);
     assert(res.data.result?.length > 0, 'No logs available');
 
+    const { normalizeLogEntry } = require('../src/logs/logEntries');
     let withLevel = 0, withLogger = 0, withTxn = 0;
     for (const entry of res.data.result.slice(0, 50)) {
-      const p = typeof entry.payload === 'string' ? { message: entry.payload } : (entry.payload || {});
-      if (p.level || p.severity) withLevel++;
-      if (p.logger || p.eventName || p.component || p.topic) withLogger++;
-      if (p.transactionId || p.trackingIds) withTxn++;
+      const row = normalizeLogEntry(entry);
+      if (!row) continue;
+      if (row.level) withLevel++;
+      if (row.logger) withLogger++;
+      if (row.transactionId) withTxn++;
     }
     const n = Math.min(res.data.result.length, 50);
     log(`    ${C.dim}(of ${n} logs: ${withLevel} have level, ${withLogger} have logger, ${withTxn} have txnId)${C.reset}`);
